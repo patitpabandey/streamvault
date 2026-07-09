@@ -1,0 +1,204 @@
+-- Stored procedures for pipeline PIPE_CUSTODY_POS_001
+-- (Custody Positions — Daily). Rendered by dag_generator.py.
+
+CREATE OR REPLACE PROCEDURE SILVER.SP_BRONZE_TO_SILVER_PIPE_CUSTODY_POS_001()
+RETURNS VARCHAR
+LANGUAGE SQL
+AS
+$$
+DECLARE
+  batch_id_out VARCHAR;
+BEGIN
+  -- Same stream read twice in one transaction sees the same consistent
+  -- delta (the stream only advances at COMMIT), so capturing the batch id
+  -- first and then consuming the stream for the INSERT is safe.
+  SELECT MAX(RECORD_CONTENT:source_batch_id::VARCHAR) INTO :batch_id_out
+  FROM BRONZE.PIPE_CUSTODY_POS_001_STREAM
+  WHERE METADATA$ACTION = 'INSERT';
+
+  INSERT INTO SILVER.PIPE_CUSTODY_POS_001_SILVER (
+    PIPELINE_ID, SOURCE_BATCH_ID, SOURCE_PARTITION, SOURCE_OFFSET,
+    RECORD_ID,
+    BRANCH_ID,
+    CLIENT_ID,
+    ACCOUNT_KEY,
+    COUNTRY_CODE,
+    INSTRUMENT_ID,
+    POSITION_QTY,
+    MARKET_VALUE,
+    CURRENCY,
+    VALUE_DATE,
+    LAST_UPDATE_TMS,
+    SOURCE_TS,
+    PROCESSING_TS
+  )
+  SELECT
+    RECORD_CONTENT:pipeline_id::VARCHAR,
+    RECORD_CONTENT:source_batch_id::VARCHAR,
+    RECORD_METADATA:partition::NUMBER,
+    RECORD_METADATA:offset::NUMBER,
+    RECORD_CONTENT:record_id::VARCHAR,
+    RECORD_CONTENT:branch_id::VARCHAR,
+    RECORD_CONTENT:client_id::VARCHAR,
+    RECORD_CONTENT:account_key::VARCHAR,
+    RECORD_CONTENT:country_code::VARCHAR,
+    RECORD_CONTENT:instrument_id::VARCHAR,
+    RECORD_CONTENT:position_qty::NUMBER(20,6),
+    RECORD_CONTENT:market_value::NUMBER(20,6),
+    RECORD_CONTENT:currency::VARCHAR,
+    RECORD_CONTENT:value_date::DATE,
+    TO_TIMESTAMP_NTZ(RECORD_CONTENT:last_update_tms::NUMBER / 1000),
+    TO_TIMESTAMP_NTZ(RECORD_CONTENT:source_ts::NUMBER / 1000),
+    TO_TIMESTAMP_NTZ(RECORD_CONTENT:processing_ts::NUMBER / 1000)
+  FROM BRONZE.PIPE_CUSTODY_POS_001_STREAM s
+  WHERE s.METADATA$ACTION = 'INSERT'
+    AND NOT EXISTS (              -- idempotency vs connector replays
+      SELECT 1 FROM SILVER.PIPE_CUSTODY_POS_001_SILVER t
+      WHERE t.SOURCE_PARTITION = s.RECORD_METADATA:partition::NUMBER
+        AND t.SOURCE_OFFSET    = s.RECORD_METADATA:offset::NUMBER);
+
+  RETURN COALESCE(:batch_id_out, 'NONE');
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE SILVER.SP_DQ_GATE_PIPE_CUSTODY_POS_001(SOURCE_BATCH_ID_IN VARCHAR)
+RETURNS VARCHAR
+LANGUAGE SQL
+AS
+$$
+DECLARE
+  dq_gate_failure EXCEPTION (-20001, 'StreamVault DQ gate check failed — see MONITOR.DQ_ISSUE_REGISTER');
+  recon_status    VARCHAR;
+  dup_count       INTEGER DEFAULT 0;
+  vol_breach_count INTEGER DEFAULT 0;
+BEGIN
+  IF (SOURCE_BATCH_ID_IN IS NULL OR SOURCE_BATCH_ID_IN = 'NONE') THEN
+    RETURN 'SKIPPED - no batch id propagated from ORCHESTRATION.PIPE_CUSTODY_POS_001_ROOT_TASK';
+  END IF;
+
+  -- 1. RECON_CHECK: MONITOR.BATCH_MANIFEST.STATUS must be BALANCED
+  --    (source = valid + reject = expected_count, set by the Topic Monitor)
+  SELECT STATUS INTO :recon_status
+  FROM MONITOR.BATCH_MANIFEST
+  WHERE PIPELINE_ID = 'PIPE_CUSTODY_POS_001' AND SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN;
+
+  IF (recon_status IS NULL OR recon_status <> 'BALANCED') THEN
+    INSERT INTO MONITOR.DQ_ISSUE_REGISTER (
+      ISSUE_ID, PIPELINE_ID, SOURCE_BATCH_ID, CHECK_NAME, SEVERITY,
+      FAIL_DETAIL, OWNER_TEAM, SLA_RESOLVE_TS, RAISED_TS)
+    VALUES (
+      UUID_STRING(), 'PIPE_CUSTODY_POS_001', :SOURCE_BATCH_ID_IN, 'RECON_CHECK', 'CRITICAL',
+      'Batch status is ' || COALESCE(:recon_status, 'MISSING') || ', expected BALANCED',
+      'DATA_ENGINEERING', DATEADD('hour', 4, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP);
+    RAISE dq_gate_failure;
+  END IF;
+
+  -- 2. DUPLICATE_CHECK: no business key appearing twice in this batch
+  --    (duplicates would corrupt the Gold merge: two updates racing on one key)
+  SELECT COUNT(*) INTO :dup_count FROM (
+    SELECT ACCOUNT_KEY FROM SILVER.PIPE_CUSTODY_POS_001_SILVER
+    WHERE SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN
+    GROUP BY ACCOUNT_KEY HAVING COUNT(*) > 1
+  );
+
+  IF (dup_count > 0) THEN
+    INSERT INTO MONITOR.DQ_ISSUE_REGISTER (
+      ISSUE_ID, PIPELINE_ID, SOURCE_BATCH_ID, CHECK_NAME, SEVERITY,
+      FAIL_DETAIL, OWNER_TEAM, SLA_RESOLVE_TS, RAISED_TS)
+    VALUES (
+      UUID_STRING(), 'PIPE_CUSTODY_POS_001', :SOURCE_BATCH_ID_IN, 'DUPLICATE_CHECK', 'CRITICAL',
+      :dup_count || ' duplicate ACCOUNT_KEY value(s) in batch',
+      'DATA_ENGINEERING', DATEADD('hour', 4, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP);
+    RAISE dq_gate_failure;
+  END IF;
+
+-- 3. VOLUME_CHECK skipped: pipeline.ingestion_mode = 'STREAMING'
+  --    (not BATCH) and/or this pipeline has no client_id field.
+
+  RETURN :SOURCE_BATCH_ID_IN;   -- pass-through for SP_SILVER_TO_GOLD via SYSTEM$GET_PREDECESSOR_RETURN_VALUE
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE GOLD.SP_SILVER_TO_GOLD_PIPE_CUSTODY_POS_001(SOURCE_BATCH_ID_IN VARCHAR)
+RETURNS VARCHAR
+LANGUAGE SQL
+AS
+$$
+BEGIN
+  IF (SOURCE_BATCH_ID_IN IS NULL OR SOURCE_BATCH_ID_IN = 'NONE') THEN
+    RETURN 'SKIPPED - no batch id propagated from ORCHESTRATION.PIPE_CUSTODY_POS_001_DQ_GATE_TASK';
+  END IF;
+
+  MERGE INTO GOLD.PIPE_CUSTODY_POS_001_GOLD tgt
+  USING (
+    -- one row per business key: keep the LATEST in the batch (mandatory
+    -- pre-dedup — see Section 9.5 closing note: without it, MERGE fails
+    -- with a nondeterministic-update error if a batch has two updates for
+    -- the same business key)
+    SELECT * FROM (
+      SELECT s.*, ROW_NUMBER() OVER (
+        PARTITION BY ACCOUNT_KEY
+        ORDER BY LAST_UPDATE_TMS DESC, SOURCE_OFFSET DESC) rn
+      FROM SILVER.PIPE_CUSTODY_POS_001_SILVER s
+      WHERE SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN
+    ) WHERE rn = 1
+  ) src
+  ON tgt.ACCOUNT_KEY = src.ACCOUNT_KEY
+  WHEN MATCHED AND src.LAST_UPDATE_TMS > tgt.LAST_UPDATE_TMS THEN UPDATE SET
+    tgt.SOURCE_BATCH_ID = src.SOURCE_BATCH_ID,
+    tgt.RECORD_ID = src.RECORD_ID,
+    tgt.BRANCH_ID = src.BRANCH_ID,
+    tgt.CLIENT_ID = src.CLIENT_ID,
+    tgt.COUNTRY_CODE = src.COUNTRY_CODE,
+    tgt.INSTRUMENT_ID = src.INSTRUMENT_ID,
+    tgt.POSITION_QTY = src.POSITION_QTY,
+    tgt.MARKET_VALUE = src.MARKET_VALUE,
+    tgt.CURRENCY = src.CURRENCY,
+    tgt.VALUE_DATE = src.VALUE_DATE,
+    tgt.LAST_UPDATE_TMS = src.LAST_UPDATE_TMS,
+    tgt.SOURCE_TS = src.SOURCE_TS,
+    tgt.GOLD_UPDATED_TS = CURRENT_TIMESTAMP
+  WHEN NOT MATCHED THEN INSERT (
+    PIPELINE_ID, SOURCE_BATCH_ID,
+    RECORD_ID,
+    BRANCH_ID,
+    CLIENT_ID,
+    ACCOUNT_KEY,
+    COUNTRY_CODE,
+    INSTRUMENT_ID,
+    POSITION_QTY,
+    MARKET_VALUE,
+    CURRENCY,
+    VALUE_DATE,
+    LAST_UPDATE_TMS,
+    SOURCE_TS
+  )
+  VALUES (
+    src.PIPELINE_ID, src.SOURCE_BATCH_ID,
+    src.RECORD_ID,
+    src.BRANCH_ID,
+    src.CLIENT_ID,
+    src.ACCOUNT_KEY,
+    src.COUNTRY_CODE,
+    src.INSTRUMENT_ID,
+    src.POSITION_QTY,
+    src.MARKET_VALUE,
+    src.CURRENCY,
+    src.VALUE_DATE,
+    src.LAST_UPDATE_TMS,
+    src.SOURCE_TS
+  );
+
+  UPDATE MONITOR.BATCH_MANIFEST
+  SET STATUS = 'PUBLISHED', PUBLISHED_TS = CURRENT_TIMESTAMP
+  WHERE PIPELINE_ID = 'PIPE_CUSTODY_POS_001' AND SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN;
+
+-- feed the volume baseline for future DQ gates
+  INSERT INTO MONITOR.DAILY_CLIENT_COUNTS (PIPELINE_ID, CLIENT_ID, RUN_DATE, RECORD_COUNT)
+  SELECT 'PIPE_CUSTODY_POS_001', CLIENT_ID, CURRENT_DATE, COUNT(*)
+  FROM SILVER.PIPE_CUSTODY_POS_001_SILVER
+  WHERE SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN GROUP BY 2;
+
+  RETURN 'Merged batch ' || :SOURCE_BATCH_ID_IN;
+END;
+$$;

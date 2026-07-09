@@ -1,0 +1,70 @@
+{#- TEMPLATE FILE — Jinja2 source template, not a final artifact.
+   Rendered per pipeline into generated/<pipeline_id>/snowflake/tasks.sql
+   (Section 9.1): 3-hop serverless DAG, root -> dq_gate -> gold_merge.
+
+   Tasks are namespaced under ORCHESTRATION (created here) to keep them out
+   of the data schemas. Task names drop the doc's literal "PIPE_" prefix
+   duplication: Section 9.1 shows "PIPE_<id>_ROOT_TASK", but every real
+   pipeline_id already starts with "PIPE_" (see config/seed), so this
+   template uses "<pipeline_id>_ROOT_TASK" etc. to avoid "PIPE_PIPE_..."
+   names — a purely cosmetic, deliberately resolved ambiguity.
+
+   Batch-id propagation: see procs.sql.j2 header note. Each task passes its
+   predecessor's RETURN value straight into the next CALL via
+   SYSTEM$GET_PREDECESSOR_RETURN_VALUE, which is how a `CALL SP_X(batch)`
+   with no external caller (Section 9.1's literal wording) is actually
+   wired inside a Snowflake task DAG.
+
+   All tasks: USER_TASK_MANAGED_INITIAL_WAREHOUSE_SIZE = 'XSMALL'
+   (serverless — never warehouse-based tasks, per Section 9.1).
+   RESUME order is children-before-root, exactly as documented, since
+   Snowflake refuses to resume a task whose downstream successor is still
+   suspended.
+
+   INGESTION_MODE: the platform's primary mode is STREAMING — ROOT_TASK on
+   SCHEDULE = '1 MINUTE', meeting the 2-minute end-to-end SLA. A few
+   pipelines are legitimately once-a-day BATCH jobs (e.g. billing, tax
+   withholding) where that SLA doesn't apply; for those, ROOT_TASK instead
+   uses pipeline.batch_schedule_cron (e.g. 'USING CRON 0 6 * * * UTC'). Both
+   modes keep the SYSTEM$STREAM_HAS_DATA gate — it's a cheap no-op guard
+   either way (e.g. a BATCH pipeline with nothing to process that day).
+   See procs.sql.j2 for the corresponding VOLUME_CHECK gating (batch-only).
+-#}
+-- Task DAG for pipeline {{ pipeline.pipeline_id }}
+-- ({{ pipeline.pipeline_name }}). Rendered by dag_generator.py.
+-- WARNING (Section 9.1): raise the account's serverless task concurrency
+-- limit to 200+ BEFORE go-live — the default (10) silently queues tasks
+-- across 100+ pipelines and breaks the 2-minute SLA.
+
+CREATE SCHEMA IF NOT EXISTS ORCHESTRATION;
+
+CREATE OR REPLACE TASK {{ pipeline.root_task }}
+{% if pipeline.ingestion_mode == 'BATCH' -%}
+  SCHEDULE = '{{ pipeline.batch_schedule_cron }}'  -- BATCH pipeline, once/day; 2-minute SLA does not apply
+{% else -%}
+  SCHEDULE = '1 MINUTE'
+{% endif -%}
+  USER_TASK_MANAGED_INITIAL_WAREHOUSE_SIZE = 'XSMALL'
+  COMMENT = 'ROOT: Bronze -> Silver for {{ pipeline.pipeline_id }} ({{ pipeline.ingestion_mode }}).'
+  WHEN SYSTEM$STREAM_HAS_DATA('{{ pipeline.bronze_stream }}')
+AS
+  CALL {{ pipeline.sp_bronze_to_silver }}();
+
+CREATE OR REPLACE TASK {{ pipeline.dq_gate_task }}
+  USER_TASK_MANAGED_INITIAL_WAREHOUSE_SIZE = 'XSMALL'
+  COMMENT = 'DQ GATE for {{ pipeline.pipeline_id }}: halts before Gold on any breach.'
+  AFTER {{ pipeline.root_task }}
+AS
+  CALL {{ pipeline.sp_dq_gate }}(SYSTEM$GET_PREDECESSOR_RETURN_VALUE('{{ pipeline.root_task }}'));
+
+CREATE OR REPLACE TASK {{ pipeline.gold_merge_task }}
+  USER_TASK_MANAGED_INITIAL_WAREHOUSE_SIZE = 'XSMALL'
+  COMMENT = 'GOLD MERGE for {{ pipeline.pipeline_id }}: Silver -> Gold on {{ pipeline.business_key_column }}.'
+  AFTER {{ pipeline.dq_gate_task }}
+AS
+  CALL {{ pipeline.sp_silver_to_gold }}(SYSTEM$GET_PREDECESSOR_RETURN_VALUE('{{ pipeline.dq_gate_task }}'));
+
+-- Enable children before root (Snowflake requirement).
+ALTER TASK {{ pipeline.gold_merge_task }} RESUME;
+ALTER TASK {{ pipeline.dq_gate_task }} RESUME;
+ALTER TASK {{ pipeline.root_task }} RESUME;

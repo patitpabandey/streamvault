@@ -1,0 +1,19 @@
+-- GENERATED sample data for PIPE_CUSTODY_SECTXN_001 — dev/demo only, do not run against prod.
+-- Plants 5 valid record(s) into BRONZE.PIPE_CUSTODY_SECTXN_001_LANDING plus a BALANCED
+-- MONITOR.BATCH_MANIFEST row, so the task DAG can be exercised without live Kafka.
+
+INSERT INTO BRONZE.PIPE_CUSTODY_SECTXN_001_LANDING (RECORD_CONTENT, RECORD_METADATA)
+SELECT PARSE_JSON(column1), PARSE_JSON(column2) FROM VALUES
+  ('{"source_batch_id": "BATCH-20260708-SECTXN-001", "record_id": "REC-SECTXN-000001", "branch_id": "NYC", "client_id": "CLI1001", "account_key": "ACC-100234", "transaction_id": "TXN-SEC-000001", "instrument_id": "US0378331005", "trade_type": "BUY", "quantity": 500.0, "trade_price": 189.32, "trade_date": "2026-07-06", "settlement_date": "2026-07-08", "currency": "USD", "counterparty_id": "CP-GS-001", "last_update_tms": 1783490400000, "source_ts": 1783490400000, "pipeline_id": "PIPE_CUSTODY_SECTXN_001", "source_partition": 0, "source_offset": 0, "processing_ts": 1783505100000}', '{"partition": 0, "offset": 0}'),
+  ('{"source_batch_id": "BATCH-20260708-SECTXN-001", "record_id": "REC-SECTXN-000002", "branch_id": "LON", "client_id": "CLI1002", "account_key": "ACC-100567", "transaction_id": "TXN-SEC-000002", "instrument_id": "GB0002634946", "trade_type": "SELL", "quantity": 1200.0, "trade_price": 12.45, "trade_date": "2026-07-07", "settlement_date": "2026-07-09", "currency": "GBP", "counterparty_id": null, "last_update_tms": 1783490400000, "source_ts": 1783490400000, "pipeline_id": "PIPE_CUSTODY_SECTXN_001", "source_partition": 0, "source_offset": 1, "processing_ts": 1783505100000}', '{"partition": 0, "offset": 1}'),
+  ('{"source_batch_id": "BATCH-20260708-SECTXN-001", "record_id": "REC-SECTXN-000003", "branch_id": "SGP", "client_id": "CLI1003", "account_key": "ACC-100890", "transaction_id": "TXN-SEC-000003", "instrument_id": "SG1S04912345", "trade_type": "BUY", "quantity": 3000.0, "trade_price": 2.15, "trade_date": "2026-07-06", "settlement_date": "2026-07-08", "currency": "SGD", "counterparty_id": "CP-DBS-014", "last_update_tms": 1783490400000, "source_ts": 1783490400000, "pipeline_id": "PIPE_CUSTODY_SECTXN_001", "source_partition": 0, "source_offset": 2, "processing_ts": 1783505100000}', '{"partition": 0, "offset": 2}'),
+  ('{"source_batch_id": "BATCH-20260708-SECTXN-001", "record_id": "REC-SECTXN-000004", "branch_id": "HKG", "client_id": "CLI1004", "account_key": "ACC-101023", "transaction_id": "TXN-SEC-000004", "instrument_id": "HK0700009022", "trade_type": "SELL", "quantity": 800.0, "trade_price": 310.5, "trade_date": "2026-07-05", "settlement_date": "2026-07-07", "currency": "HKD", "counterparty_id": "CP-HSBC-077", "last_update_tms": 1783490400000, "source_ts": 1783490400000, "pipeline_id": "PIPE_CUSTODY_SECTXN_001", "source_partition": 0, "source_offset": 3, "processing_ts": 1783505100000}', '{"partition": 0, "offset": 3}'),
+  ('{"source_batch_id": "BATCH-20260708-SECTXN-001", "record_id": "REC-SECTXN-000005", "branch_id": "FRA", "client_id": "CLI1005", "account_key": "ACC-101288", "transaction_id": "TXN-SEC-000005", "instrument_id": "DE0007164600", "trade_type": "BUY", "quantity": 150.0, "trade_price": 168.9, "trade_date": "2026-07-07", "settlement_date": "2026-07-09", "currency": "EUR", "counterparty_id": null, "last_update_tms": 1783490400000, "source_ts": 1783490400000, "pipeline_id": "PIPE_CUSTODY_SECTXN_001", "source_partition": 0, "source_offset": 4, "processing_ts": 1783505100000}', '{"partition": 0, "offset": 4}');
+
+INSERT INTO MONITOR.BATCH_MANIFEST (PIPELINE_ID, SOURCE_BATCH_ID, EXPECTED_COUNT, STATUS)
+VALUES ('PIPE_CUSTODY_SECTXN_001', 'BATCH-20260708-SECTXN-001', 6, 'BALANCED');
+
+-- To run the task chain immediately instead of waiting for its SCHEDULE,
+-- EXECUTE TASK on the root: Snowflake fires DQ_GATE_TASK and
+-- GOLD_MERGE_TASK automatically once their AFTER-predecessor succeeds.
+-- EXECUTE TASK ORCHESTRATION.PIPE_CUSTODY_SECTXN_001_ROOT_TASK;

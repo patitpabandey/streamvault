@@ -1,0 +1,11 @@
+# Original internal spec doc — marked Confidential, mentions the AI tool used
+# to generate this repo. Keep local only; never commit/push.
+streamvault_readme.docx
+
+# Python
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,9 @@
+{
+  "pipeline_id": "PIPE_CUSTODY_SECTXN_001",
+  "source_batch_id": "BATCH-20260708-SECTXN-001",
+  "expected_count": 6,
+  "batch_open_ts": "2026-07-08T06:00:00+00:00",
+  "batch_close_ts": "2026-07-08T06:00:00+00:00",
+  "schema_version": "v1",
+  "source_system": "CUSTODY_SECTXN_SRC"
+}

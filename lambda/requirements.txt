@@ -1,0 +1,12 @@
+# Dependencies for lambda/manifest_watcher.py
+# Package for deployment as a Lambda layer or via `pip install -r requirements.txt -t package/`
+# then zip alongside manifest_watcher.py.
+#
+# confluent-kafka wheels bundle librdkafka, which gives us native mTLS
+# (ssl.certificate.location / ssl.key.location) required by Section 5.2 —
+# kafka-python's SSL support is comparatively immature for client-cert auth,
+# so confluent-kafka is the deliberate choice here (matches the Preprocessor's
+# client library family, if not its language).
+
+confluent-kafka==2.4.0
+boto3>=1.34.0

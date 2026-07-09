@@ -1,0 +1,65 @@
+{#- TEMPLATE FILE — Jinja2 source template, not a final artifact.
+   Rendered per pipeline into generated/<pipeline_id>/snowflake/athena_reject.sql
+   (Section 10.2). Despite the .sql.j2 name/location (grouped with the other
+   Snowflake templates per the Section 14 deliverable list), this renders
+   Athena/Glue DDL, not Snowflake DDL — executed via Athena, not the
+   Snowflake connector, by scripts/deploy_pipeline.sh.
+
+   RESOLVED AMBIGUITY — column list: the README's own worked example
+   (Section 10.2) only lists a curated subset of columns (pipeline_id,
+   source_batch_id, source_partition, source_offset, reject_code,
+   reject_reason, branch_id, client_id, country_code, processing_ts) rather
+   than the full reject record. Per the Section 14 instruction to generalize
+   by looping over pipeline_schema_config instead of hardcoding
+   custody-specific columns, this template includes the FULL business field
+   set (all of `fields`, ordered by field_order) so rejects remain fully
+   queryable/debuggable for every business area — a superset of the doc's
+   illustrative trim, and more useful for the "no missing records" hard
+   constraint (Section 1.1), which implies rejects need genuine analysis
+   capability.
+
+   PII: the same fields|is_pii filter used for Silver/Gold is reused here
+   (`reject_fields`, precomputed in dag_generator.py to avoid the classic
+   Jinja `loop.last` bug of filtering inside a for-loop) so PII columns are
+   not exposed via Athena either. TODO for the Preprocessor-owning agent:
+   confirm PII is actually nulled on the REJECT branch before produce, not
+   just the valid branch (Section 7.1 only says PII-strip happens at step
+   [4], which is described as part of the valid path) — the hard constraint
+   "PII never leaves the preprocessor" (Section 1.1) applies to rejects too,
+   since they leave via S3 -> Athena.
+
+   Type mapping: canonical data_type -> Athena/Hive type via the
+   `athena_type` filter (STRING->string, INT->int, LONG->bigint,
+   DOUBLE->double, BOOLEAN->boolean, DATE->date, TIMESTAMP->bigint — kept as
+   epoch-millis bigint to match the doc's own `processing_ts bigint`
+   convention rather than a Hive TIMESTAMP, since Parquet-encoded epoch
+   millis are simplest to project consistently).
+-#}
+-- Athena reject table DDL for pipeline
+-- {{ pipeline.pipeline_id }} ({{ pipeline.pipeline_name }}). Rendered by
+-- dag_generator.py; run via Athena (Glue Catalog), not the Snowflake driver.
+
+CREATE DATABASE IF NOT EXISTS streamvault_rejects;
+
+CREATE EXTERNAL TABLE IF NOT EXISTS streamvault_rejects.{{ pipeline.pipeline_id|lower }}_reject (
+  pipeline_id string,
+  source_batch_id string,
+  source_partition int,
+  source_offset bigint,
+  reject_code string,
+  reject_reason string,
+  processing_ts bigint,
+{%- for field in reject_fields %}
+  {{ field.field_name }} {{ field|athena_type }}{% if not loop.last %},{% endif %}
+{%- endfor %}
+)
+PARTITIONED BY (year string, month string, day string)
+STORED AS PARQUET
+LOCATION 's3://streamvault-rejects-prod/{{ pipeline.reject_s3_prefix }}'
+TBLPROPERTIES (
+  'projection.enabled'='true',
+  'projection.year.type'='integer','projection.year.range'='2024,2035',
+  'projection.month.type'='integer','projection.month.range'='1,12','projection.month.digits'='2',
+  'projection.day.type'='integer','projection.day.range'='1,31','projection.day.digits'='2',
+  'storage.location.template'='s3://streamvault-rejects-prod/{{ pipeline.reject_s3_prefix }}year=${year}/month=${month}/day=${day}'
+);

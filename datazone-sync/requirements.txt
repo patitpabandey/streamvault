@@ -1,0 +1,5 @@
+# Dependencies for datazone-sync/sync.py
+
+boto3>=1.34.0
+snowflake-connector-python>=3.6.0
+cryptography>=42.0.0

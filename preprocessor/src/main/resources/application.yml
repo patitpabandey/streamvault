@@ -1,0 +1,83 @@
+#
+# StreamVault Preprocessor configuration. No secrets appear here — Snowflake
+# JDBC credentials, Kafka mTLS material, and the SNS topic ARN secret id are
+# all injected at deploy time (Secrets Store CSI driver / env vars), see
+# preprocessor/k8s/*.yaml. Every value that must vary per-pipeline lives in
+# CONFIG.PIPELINE_CONFIG / CONFIG.PIPELINE_SCHEMA_CONFIG (Snowflake), never here.
+
+spring:
+  application:
+    name: streamvault-preprocessor
+  datasource:
+    # Snowflake JDBC — CONFIG.PIPELINE_CONFIG / CONFIG.PIPELINE_SCHEMA_CONFIG reads.
+    # url/username/password are supplied via env vars (SPRING_DATASOURCE_*),
+    # sourced from AWS Secrets Manager by the Secrets Store CSI driver.
+    driver-class-name: net.snowflake.client.jdbc.SnowflakeDriver
+    url: ${SPRING_DATASOURCE_URL:}
+    username: ${SPRING_DATASOURCE_USERNAME:}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+      connection-timeout: 30000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: always
+  health:
+    readinessstate:
+      enabled: true
+    livenessstate:
+      enabled: true
+  metrics:
+    tags:
+      application: streamvault-preprocessor
+      group: ${GROUP_NAME:unknown}
+
+# ---------------------------------------------------------------------------
+# streamvault.* — bound to config.StreamVaultProperties
+# ---------------------------------------------------------------------------
+streamvault:
+  group-name: ${GROUP_NAME:standard-a}     # one Deployment per pipeline_group (Section 7.3)
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:}
+    schema-registry-url: ${SCHEMA_REGISTRY_URL:}
+    manifest-topic: streamvault.batch.manifest
+    alerts-topic: streamvault.alerts
+
+  streams:
+    application-id-prefix: streamvault-pre
+    # --- Section 7.2 non-negotiable settings (applied verbatim in topology.StreamsLifecycleManager) ---
+    num-stream-threads: 8              # 1-2 per vCPU; pod requests 2 vCPU (Section 14 item 9)
+    session-timeout-ms: 15000
+    heartbeat-interval-ms: 3000
+    producer-max-block-ms-default: 30000
+    # processing.guarantee=exactly_once_v2, group.instance.id static-membership pattern
+    # (streamvault-pre-<group>-${HOSTNAME}), default.deserialization.exception.handler and
+    # default.production.exception.handler are all set programmatically — see
+    # topology.StreamsLifecycleManager#buildStreamsProperties().
+    state-dir: /tmp/kafka-streams
+
+  cache:
+    refresh-seconds: 300   # PipelineConfigLoader / PipelineSchemaCache refresh cadence
+
+  alert:
+    sns-topic-arn: ${ALERT_SNS_TOPIC_ARN:}
+    sns-topic-arn-secret-id: ${ALERT_SNS_TOPIC_ARN_SECRET_ID:}
+
+  authorization:
+    skip-unauthorized-pipelines: true
+
+logging:
+  level:
+    root: INFO
+    com.bank.streamvault.preprocessor: INFO
+    org.apache.kafka.streams: INFO

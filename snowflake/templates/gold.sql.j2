@@ -1,0 +1,40 @@
+{#- TEMPLATE FILE — Jinja2 source template, not a final artifact.
+   Rendered per pipeline into generated/<pipeline_id>/snowflake/gold.sql
+   (Section 9.5).
+
+   Context additions used here:
+     gold_fields -> same filtered field set as silver_fields (non-PII,
+                    excluding source_batch_id). RESOLVED AMBIGUITY: the
+                    README's own worked Gold DDL (Section 9.5) additionally
+                    drops RECORD_ID and COUNTRY_CODE compared to its Silver
+                    DDL, but pipeline_schema_config has no flag analogous to
+                    is_pii that says "lineage-only, drop before Gold" — so
+                    there is no config-driven, generalizable way to
+                    reproduce that specific trim across arbitrary business
+                    areas without guessing which fields are "lineage-only"
+                    per pipeline. This template therefore keeps Gold's
+                    business-field set IDENTICAL to Silver's (superset of
+                    the doc's illustrative example) rather than inventing an
+                    unsupported per-field flag. See dag_generator.py
+                    docstring for the full note.
+
+   business_key_column (pipeline_config, e.g. 'ACCOUNT_KEY') drives both the
+   PK and the CLUSTER BY per Section 9.5's closing note, extended here to
+   every other column via the same field-loop mechanism.
+-#}
+-- Gold current-state table for pipeline {{ pipeline.pipeline_id }}
+-- ({{ pipeline.pipeline_name }}). Rendered by dag_generator.py.
+
+CREATE SCHEMA IF NOT EXISTS GOLD;
+
+CREATE TABLE IF NOT EXISTS {{ pipeline.gold_table }} (
+  PIPELINE_ID      VARCHAR(64)   NOT NULL,
+  SOURCE_BATCH_ID  VARCHAR(256)  NOT NULL,
+{%- for field in gold_fields %}
+  {{ field | col_ddl }},
+{%- endfor %}
+  GOLD_UPDATED_TS  TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT PK_GOLD_{{ pipeline.pipeline_id }} PRIMARY KEY ({{ pipeline.business_key_column }})
+) CLUSTER BY ({{ pipeline.gold_cluster_cols }})
+  DATA_RETENTION_TIME_IN_DAYS = 30
+  COMMENT = 'Gold current-state (latest per {{ pipeline.business_key_column }}) for pipeline {{ pipeline.pipeline_id }} ({{ pipeline.pipeline_name }}). Written only via {{ pipeline.sp_silver_to_gold }}, gated by {{ pipeline.sp_dq_gate }} — never partially/corruptly visible (Section 9.7 closing note).';

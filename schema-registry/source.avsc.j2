@@ -1,0 +1,29 @@
+{#- TEMPLATE FILE — this is a Jinja2 source template, not a final artifact.
+   Rendered per pipeline by snowflake/dag-generator/dag_generator.py into
+   generated/<pipeline_id>/schema-registry/source.avsc and then registered
+   against Confluent Schema Registry (subject = pipeline_config.source_schema_subject)
+   by scripts/deploy_pipeline.sh.
+
+   Context contract (see dag_generator.py module docstring for the full spec):
+     pipeline  -> dict of pipeline_config columns (lowercased) + derived fields
+     fields    -> ALL business fields for this pipeline from
+                  CONFIG.PIPELINE_SCHEMA_CONFIG, ordered by field_order,
+                  INCLUDING PII fields (the source record mirrors the raw
+                  incoming payload before any PII stripping happens).
+
+   Filters used: `avro_field` turns one field dict into a ready-to-serialize
+   {"name":..., "type":..., ["default": null]} object (see dag_generator.py);
+   `tojson` serializes it. The PII-nullable rule (Section 6.3) is enforced
+   inside the avro_field() Python function, not in this template.
+-#}
+{
+  "type": "record",
+  "name": "{{ pipeline.pascal_id }}SourceRecord",
+  "namespace": "com.bank.streamvault.avro",
+  "doc": "Source record (subject: {{ pipeline.source_schema_subject }}) for pipeline {{ pipeline.pipeline_id }} ({{ pipeline.pipeline_name }}, business area {{ pipeline.business_area }}). Rendered by dag_generator.py from CONFIG.PIPELINE_SCHEMA_CONFIG (catalog fields ordered by field_order). Schema Registry compatibility mode: BACKWARD_TRANSITIVE.",
+  "fields": [
+{%- for field in fields %}
+    {{ field | avro_field | tojson }}{% if not loop.last %},{% endif %}
+{%- endfor %}
+  ]
+}

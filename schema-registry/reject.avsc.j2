@@ -1,0 +1,33 @@
+{#- TEMPLATE FILE — Jinja2 source template, not a final artifact.
+   Rendered per pipeline into generated/<pipeline_id>/schema-registry/reject.avsc
+   (subject = pipeline_config.reject_schema_subject).
+
+   Reject record = valid record fields (source fields + envelope, see
+   valid.avsc.j2) + reject_code + reject_reason (Section 6.3).
+
+   PII note: every business field here still goes through the PII-nullable
+   rule enforced by avro_field() (dag_generator.py) regardless of whether the
+   Preprocessor's PII-strip step runs on the reject branch in a given build —
+   the wire schema must tolerate a null PII value either way. Whether reject
+   records are PII-stripped before produce is a Preprocessor implementation
+   decision (different agent, see preprocessor/processor/PIIFilter) — the
+   hard constraint in Section 1.1 ("PII never leaves the preprocessor")
+   applies to this path too, since reject records leave via S3 -> Athena.
+-#}
+{
+  "type": "record",
+  "name": "{{ pipeline.pascal_id }}RejectRecord",
+  "namespace": "com.bank.streamvault.avro",
+  "doc": "Reject record (subject: {{ pipeline.reject_schema_subject }}) for pipeline {{ pipeline.pipeline_id }} ({{ pipeline.pipeline_name }}) = valid record fields + reject_code + reject_reason. Schema Registry compatibility mode: BACKWARD_TRANSITIVE.",
+  "fields": [
+{%- for field in fields %}
+    {{ field | avro_field | tojson }},
+{%- endfor %}
+    {"name": "pipeline_id", "type": "string"},
+    {"name": "source_partition", "type": "int"},
+    {"name": "source_offset", "type": "long"},
+    {"name": "processing_ts", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "reject_code", "type": "string"},
+    {"name": "reject_reason", "type": "string"}
+  ]
+}

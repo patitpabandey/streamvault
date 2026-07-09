@@ -1,0 +1,29 @@
+{
+  "type": "record",
+  "name": "PipeTaxWithholding001RejectRecord",
+  "namespace": "com.bank.streamvault.avro",
+  "doc": "Reject record (subject: streamvault.reject.pipe_tax_withholding_001-value) for pipeline PIPE_TAX_WITHHOLDING_001 (Tax Withholding Positions — Daily) = valid record fields + reject_code + reject_reason. Schema Registry compatibility mode: BACKWARD_TRANSITIVE.",
+  "fields": [
+    {"name": "source_batch_id", "type": "string"},
+    {"name": "record_id", "type": "string"},
+    {"name": "client_id", "type": "string"},
+    {"name": "account_key", "type": "string"},
+    {"name": "tax_lot_id", "type": "string"},
+    {"name": "instrument_id", "type": "string"},
+    {"name": "tax_jurisdiction", "type": "string"},
+    {"name": "withholding_rate", "type": "double"},
+    {"name": "gross_amount", "type": "double"},
+    {"name": "withholding_amount", "type": "double"},
+    {"name": "currency", "type": "string"},
+    {"name": "tax_year", "type": "int"},
+    {"name": "taxpayer_id", "type": ["null", "string"], "default": null},
+    {"name": "last_update_tms", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "source_ts", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "pipeline_id", "type": "string"},
+    {"name": "source_partition", "type": "int"},
+    {"name": "source_offset", "type": "long"},
+    {"name": "processing_ts", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "reject_code", "type": "string"},
+    {"name": "reject_reason", "type": "string"}
+  ]
+}

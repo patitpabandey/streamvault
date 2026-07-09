@@ -1,0 +1,27 @@
+{
+  "type": "record",
+  "name": "PipeBillingInvoice001RejectRecord",
+  "namespace": "com.bank.streamvault.avro",
+  "doc": "Reject record (subject: streamvault.reject.pipe_billing_invoice_001-value) for pipeline PIPE_BILLING_INVOICE_001 (Client Billing Invoices — Daily) = valid record fields + reject_code + reject_reason. Schema Registry compatibility mode: BACKWARD_TRANSITIVE.",
+  "fields": [
+    {"name": "source_batch_id", "type": "string"},
+    {"name": "record_id", "type": "string"},
+    {"name": "client_id", "type": "string"},
+    {"name": "invoice_id", "type": "string"},
+    {"name": "fee_type", "type": "string"},
+    {"name": "billing_period_start", "type": {"type": "int", "logicalType": "date"}},
+    {"name": "billing_period_end", "type": {"type": "int", "logicalType": "date"}},
+    {"name": "fee_amount", "type": "double"},
+    {"name": "currency", "type": "string"},
+    {"name": "invoice_status", "type": "string"},
+    {"name": "billing_contact_email", "type": ["null", "string"], "default": null},
+    {"name": "last_update_tms", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "source_ts", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "pipeline_id", "type": "string"},
+    {"name": "source_partition", "type": "int"},
+    {"name": "source_offset", "type": "long"},
+    {"name": "processing_ts", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "reject_code", "type": "string"},
+    {"name": "reject_reason", "type": "string"}
+  ]
+}

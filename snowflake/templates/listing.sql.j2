@@ -1,0 +1,41 @@
+{#- TEMPLATE FILE — Jinja2 source template, not a final artifact.
+   Rendered per pipeline into generated/<pipeline_id>/snowflake/listing.sql
+   (Section 9.7): Share + private Listing targeted at client_account_locator.
+
+   listing_name and client_account_locator come straight from
+   pipeline_config (no derivation needed). If client_account_locator is
+   NULL (not yet onboarded), the Share is still created (so it's ready to
+   attach a listing later) but the CREATE EXTERNAL LISTING statement is
+   skipped rather than emitting an invalid `accounts: [null]` target.
+-#}
+-- Share + Listing for pipeline {{ pipeline.pipeline_id }}
+-- ({{ pipeline.pipeline_name }}). Rendered by dag_generator.py.
+
+CREATE SHARE IF NOT EXISTS {{ pipeline.pipeline_id }}_SHARE;
+GRANT USAGE ON DATABASE STREAMVAULT TO SHARE {{ pipeline.pipeline_id }}_SHARE;
+GRANT USAGE ON SCHEMA SECURED TO SHARE {{ pipeline.pipeline_id }}_SHARE;
+GRANT SELECT ON VIEW {{ pipeline.secured_view_name }} TO SHARE {{ pipeline.pipeline_id }}_SHARE;
+
+{% if pipeline.client_account_locator -%}
+CREATE OR REPLACE EXTERNAL LISTING {{ pipeline.listing_name }}
+  SHARE {{ pipeline.pipeline_id }}_SHARE AS
+$$
+title: "{{ pipeline.pipeline_name }}"
+description: "Auto-generated listing for {{ pipeline.business_area }} pipeline {{ pipeline.pipeline_id }}. Current state per {{ pipeline.business_key_column }}, refreshed via the Bronze -> Silver -> DQ Gate -> Gold task DAG."
+listing_terms:
+  type: "OFFLINE"
+targets:
+  accounts: ["{{ pipeline.client_account_locator }}"]
+auto_fulfillment:
+  refresh_type: "SUB_DATABASE"
+  refresh_schedule: "10 MINUTE"
+$$ PUBLISH = TRUE;
+{% else -%}
+-- No CLIENT_ACCOUNT_LOCATOR configured for {{ pipeline.pipeline_id }} in
+-- CONFIG.PIPELINE_CONFIG — listing not published; the Share object above
+-- still exists and is ready to attach a listing once a locator is set.
+{% endif -%}
+
+-- Consumer side: the client creates a database from the listing and queries
+-- {{ pipeline.secured_view_name }}. GOVERNANCE.CLIENT_ROW_POLICY (see
+-- secured_view.sql.j2) limits them to their own CLIENT_ID rows.

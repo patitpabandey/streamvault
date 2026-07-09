@@ -1,0 +1,35 @@
+{#- TEMPLATE FILE — Jinja2 source template, not a final artifact.
+   Rendered per pipeline into generated/<pipeline_id>/schema-registry/valid.avsc
+   (subject = pipeline_config.valid_schema_subject).
+
+   Valid record = source fields (see source.avsc.j2) + a fixed envelope added
+   by the Preprocessor at step [4] (build envelope, strip PII) right before
+   producing to the valid topic. source_batch_id is already part of the
+   business field loop (every pipeline's field list includes it, per
+   pipeline_schema_config seed data), so it is NOT repeated in the envelope
+   block below — only the four fields that are genuinely new at this stage
+   are appended: pipeline_id, source_partition, source_offset, processing_ts.
+
+   NOTE for header propagation (Section 6.3 last bullet): pipeline_id,
+   source_partition, source_offset and source_batch_id are ALSO written as
+   Kafka message HEADERS (not just Avro payload fields) so the Topic Monitor
+   can count records by reading headers only, without deserializing Avro.
+   The header-writing code lives in the Preprocessor's produce step
+   (topology/, being built by a different agent) — this schema only defines
+   the payload shape; dag_generator.py does not emit header-writing code.
+-#}
+{
+  "type": "record",
+  "name": "{{ pipeline.pascal_id }}ValidRecord",
+  "namespace": "com.bank.streamvault.avro",
+  "doc": "Valid record (subject: {{ pipeline.valid_schema_subject }}) for pipeline {{ pipeline.pipeline_id }} ({{ pipeline.pipeline_name }}) = source fields + envelope (pipeline_id, source_partition, source_offset, processing_ts). Envelope fields are also written as Kafka headers by the Preprocessor for header-only counting by the Topic Monitor. Schema Registry compatibility mode: BACKWARD_TRANSITIVE.",
+  "fields": [
+{%- for field in fields %}
+    {{ field | avro_field | tojson }},
+{%- endfor %}
+    {"name": "pipeline_id", "type": "string"},
+    {"name": "source_partition", "type": "int"},
+    {"name": "source_offset", "type": "long"},
+    {"name": "processing_ts", "type": {"type": "long", "logicalType": "timestamp-millis"}}
+  ]
+}

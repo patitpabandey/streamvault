@@ -1,0 +1,59 @@
+# StreamVault Topic Monitor — README Section 11.
+# No secrets here: every credential is an env var populated at pod start by
+# the AWS Secrets Manager CSI driver (see topic-monitor/k8s/deployment.yaml
+# for the SecretProviderClass / secret paths referenced).
+
+spring:
+  application:
+    name: streamvault-topic-monitor
+
+  datasource:
+    driver-class-name: net.snowflake.client.jdbc.SnowflakeDriver
+    url: ${SNOWFLAKE_JDBC_URL}
+    username: ${SNOWFLAKE_USER}
+    password: ${SNOWFLAKE_PASSWORD}
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+      connection-timeout: 30000
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+    ssl:
+      trust-store-location: file:${KAFKA_TRUSTSTORE_PATH:/etc/streamvault/tls/truststore.jks}
+      trust-store-password: ${KAFKA_TRUSTSTORE_PASSWORD}
+      key-store-location: file:${KAFKA_KEYSTORE_PATH:/etc/streamvault/tls/keystore.jks}
+      key-store-password: ${KAFKA_KEYSTORE_PASSWORD}
+    properties:
+      security.protocol: SSL
+      ssl.client.auth: required
+
+# streamvault.monitor.group is set per-Deployment via env var MONITOR_GROUP —
+# see topic-monitor/k8s/deployment.yaml (two Deployments: platinum, standard).
+streamvault:
+  monitor:
+    group: ${MONITOR_GROUP:platinum}
+    upsert-interval-ms: ${UPSERT_INTERVAL_MS:5000}
+    recon-interval-ms: ${RECON_INTERVAL_MS:15000}
+    missing-timeout-seconds: ${MISSING_TIMEOUT_SECONDS:600}
+    consumer-concurrency: ${CONSUMER_CONCURRENCY:3}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when-authorized
+  metrics:
+    tags:
+      application: ${spring.application.name}
+      monitor-group: ${streamvault.monitor.group}
+
+logging:
+  level:
+    root: INFO
+    com.bank.streamvault.monitor: INFO

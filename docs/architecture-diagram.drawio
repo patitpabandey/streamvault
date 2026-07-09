@@ -1,0 +1,199 @@
+<mxfile host="app.diagrams.net" agent="StreamVault-doc-generator" version="24.0.0" type="device">
+  <diagram id="streamvault-architecture" name="StreamVault Architecture">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1900" pageHeight="820" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="STREAMVAULT" style="text;html=1;align=left;verticalAlign=middle;fontSize=22;fontStyle=1;fontColor=#0B2647;" vertex="1" parent="1">
+          <mxGeometry x="40" y="0" width="700" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Real-time data-sharing platform for custody banking &amp;#8212; reference architecture &amp;#183; &amp;lt;2 min streaming SLA &amp;#183; BCBS 239 / ECB RDARR" style="text;html=1;align=left;verticalAlign=middle;fontSize=12;fontColor=#5B6B7F;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="40" y="34" width="900" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="stamp" value="One config table drives 100+ client pipelines.&#10;Synthetic data only &amp;#8212; no real client, account, or bank." style="text;html=1;align=left;verticalAlign=top;fontSize=11;fontColor=#5B6B7F;" vertex="1" parent="1">
+          <mxGeometry x="1540" y="-6" width="500" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="zoneA" value="01 &amp;#183; INGESTION" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#F5F7FA;strokeColor=#C7D0DC;dashed=1;fontColor=#5B6B7F;fontSize=11;verticalAlign=top;align=left;spacing=8;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="30" y="100" width="300" height="380" as="geometry" />
+        </mxCell>
+        <mxCell id="zoneB" value="02 &amp;#183; STREAM PROCESSING &amp;#8212; PREPROCESSOR" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#F5F7FA;strokeColor=#C7D0DC;dashed=1;fontColor=#5B6B7F;fontSize=11;verticalAlign=top;align=left;spacing=8;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="360" y="100" width="380" height="380" as="geometry" />
+        </mxCell>
+        <mxCell id="zoneC" value="03 &amp;#183; WAREHOUSE &amp;#8212; SNOWFLAKE TASK DAG (per pipeline)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#F5F7FA;strokeColor=#C7D0DC;dashed=1;fontColor=#5B6B7F;fontSize=11;verticalAlign=top;align=left;spacing=8;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="770" y="100" width="750" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="zoneD" value="04 &amp;#183; GOVERNANCE &amp;amp; DISTRIBUTION" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#F5F7FA;strokeColor=#C7D0DC;dashed=1;fontColor=#5B6B7F;fontSize=11;verticalAlign=top;align=left;spacing=8;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="1550" y="100" width="290" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="s3" value="S3 Landing&#10;Avro files + manifest.json, written last as the batch-open signal." style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#34495E;fontColor=#1B2733;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="50" y="140" width="260" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="lambda" value="manifest_watcher.py&#10;Lambda &amp;#8212; publishes the manifest to a Kafka control topic." style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#34495E;fontColor=#1B2733;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="50" y="260" width="260" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="msk" value="MSK &amp;#8212; source topics&#10;mTLS. One per pipeline." style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFF3D6;strokeColor=#B8860B;fontColor=#5C4400;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="50" y="380" width="260" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="platinum" value="PLATINUM &amp;#8212; isolated&#10;Dedicated pods, dedicated node pool. A standard-tier burst can&#x27;t touch this SLA." style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFF3D6;strokeColor=#B8860B;fontColor=#5C4400;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="380" y="140" width="165" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="standard" value="STANDARD A / B&#10;Shared pool. Same validation code, different tier." style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#34495E;fontColor=#1B2733;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="560" y="140" width="160" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="valid_topic" value="valid topic&#10;PII already nulled." style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#34495E;fontColor=#1B2733;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="380" y="340" width="165" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="reject_topic" value="reject topic&#10;+ reject_code / reason" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FDF3F1;strokeColor=#C0574A;fontColor=#7A1F14;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="560" y="340" width="160" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="bronze" value="BRONZE + Stream&#10;Landing table, append-only CDC stream." style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#34495E;fontColor=#1B2733;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="790" y="140" width="210" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="root_task" value="ROOT_TASK&#10;WHEN STREAM_HAS_DATA &amp;#183; 1 min / daily cron&#10;CALL SP_BRONZE_TO_SILVER" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#34495E;fontColor=#1B2733;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="1040" y="140" width="210" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="silver" value="SILVER&#10;SP_BRONZE_TO_SILVER &amp;#8212; dedup on (partition, offset)." style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#34495E;fontColor=#1B2733;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="790" y="250" width="210" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="dq_gate" value="DQ_GATE_TASK&#10;CALL SP_DQ_GATE&#10;RECON &amp;#183; DUPLICATE &amp;#183; VOLUME" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#E6F7F5;strokeColor=#0E8C7C;fontColor=#0B4E45;fontSize=12;fontStyle=1;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="1040" y="250" width="210" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="dq_fail" value="DQ_ISSUE_REGISTER&#10;&amp;#10007; fail: RAISE &amp;#8212; chain halts" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FDECEA;strokeColor=#B93223;fontColor=#7A1F14;fontSize=11;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="1300" y="220" width="200" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="gold_merge" value="GOLD_MERGE_TASK&#10;&amp;#10003; pass&#10;CALL SP_SILVER_TO_GOLD" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#E9F9EE;strokeColor=#1C9A57;fontColor=#0B5A2C;fontSize=11;align=left;verticalAlign=middle;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="1300" y="290" width="200" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="gold" value="GOLD &amp;#8212; current state&#10;MERGE on business_key, latest last_update_tms wins. Gold always serves the last known-good state." style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFF3D6;strokeColor=#B8860B;fontColor=#5C4400;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="1000" y="380" width="300" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="reject_topic2" value="reject topic" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FDF3F1;strokeColor=#C0574A;fontColor=#7A1F14;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="790" y="490" width="140" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="s3_parquet" value="S3 &amp;#183; Parquet" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#34495E;fontColor=#1B2733;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="960" y="490" width="140" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="athena" value="Athena&#10;Every reject, traceable &amp;amp; queryable." style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#34495E;fontColor=#1B2733;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="1130" y="490" width="220" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="secured_view" value="SECURED View&#10;Row-access policy (own CLIENT_ID only) + CDE column masking." style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#34495E;fontColor=#1B2733;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="1570" y="230" width="250" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="share" value="SHARE&#10;Grants SELECT on the secured view only." style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#34495E;fontColor=#1B2733;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="1570" y="350" width="250" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="listing" value="Private Listing&#10;Scoped to one client account. SUB_DATABASE auto-fulfillment, 10-min refresh. Never the public Marketplace." style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFF3D6;strokeColor=#B8860B;fontColor=#5C4400;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="1570" y="450" width="250" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="topic_monitor" value="Topic Monitor &amp;#8212; Reconciliation&#10;Header-only counting on source / valid / reject. Pass 1: source = valid + reject = expected &amp;#8594; BALANCED. Pass 2 on timeout: offset-coverage diff pinpoints the exact missing (partition, offset) ranges for targeted replay &amp;#8212; proof, not assumption." style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#34495E;fontColor=#1B2733;fontSize=12;align=left;verticalAlign=middle;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="790" y="650" width="730" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_flow_sw" value="" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#5B6B7F;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="40" y="656" width="22" height="4" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_flow_tx" value="data flow" style="text;html=1;align=left;verticalAlign=top;fontSize=11;fontColor=#5B6B7F;" vertex="1" parent="1">
+          <mxGeometry x="70" y="650" width="90" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_pass_sw" value="" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#1C9A57;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="40" y="686" width="22" height="4" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_pass_tx" value="DQ pass" style="text;html=1;align=left;verticalAlign=top;fontSize=11;fontColor=#5B6B7F;" vertex="1" parent="1">
+          <mxGeometry x="70" y="680" width="90" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_fail_sw" value="" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#B93223;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="40" y="716" width="22" height="4" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_fail_tx" value="DQ fail / reject" style="text;html=1;align=left;verticalAlign=top;fontSize=11;fontColor=#5B6B7F;" vertex="1" parent="1">
+          <mxGeometry x="70" y="710" width="120" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_ctrl_sw" value="" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#7C93B3;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="40" y="746" width="22" height="4" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_ctrl_tx" value="control / feedback" style="text;html=1;align=left;verticalAlign=top;fontSize=11;fontColor=#5B6B7F;" vertex="1" parent="1">
+          <mxGeometry x="70" y="740" width="130" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_tier_sw" value="" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#B8860B;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="40" y="776" width="22" height="4" as="geometry" />
+        </mxCell>
+        <mxCell id="legend_tier_tx" value="tier isolation" style="text;html=1;align=left;verticalAlign=top;fontSize=11;fontColor=#5B6B7F;" vertex="1" parent="1">
+          <mxGeometry x="70" y="770" width="120" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="footer" value="Every pipeline &amp;#8212; custody positions, security transactions, cash transactions, penalty details, billing, tax &amp;#8212; runs through this same generic path, driven entirely by CONFIG.PIPELINE_CONFIG and CONFIG.PIPELINE_SCHEMA_CONFIG." style="text;html=1;align=left;verticalAlign=top;fontSize=11;fontColor=#5B6B7F;" vertex="1" parent="1">
+          <mxGeometry x="40" y="810" width="730" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="e_s3_msk" value="Kafka Connect S3 Source" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#5B6B7F;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="s3" target="msk">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_s3_lambda" value="manifest.json PUT" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#5B6B7F;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="s3" target="lambda">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_lambda_msk" value="control topic" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#7C93B3;strokeWidth=1.3;dashed=1;endArrow=block;endFill=1;" edge="1" parent="1" source="lambda" target="msk">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_msk_plat" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#5B6B7F;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="msk" target="platinum">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_msk_std" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#5B6B7F;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="msk" target="standard">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_plat_valid" value="validate &amp;#8594; PII strip &amp;#8594; route" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#5B6B7F;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="platinum" target="valid_topic">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_plat_reject" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#B93223;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="platinum" target="reject_topic">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_std_valid" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#5B6B7F;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="standard" target="valid_topic">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_std_reject" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#B93223;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="standard" target="reject_topic">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_valid_bronze" value="Snowflake Sink Connector" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#5B6B7F;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="valid_topic" target="bronze">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_bronze_root" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#5B6B7F;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="bronze" target="root_task">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_root_silver" value="writes" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#5B6B7F;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="root_task" target="silver">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_silver_gate" value="AFTER ROOT_TASK" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#5B6B7F;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="silver" target="dq_gate">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_gate_fail" value="fail" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#B93223;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="dq_gate" target="dq_fail">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_gate_pass" value="pass" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#1C9A57;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="dq_gate" target="gold_merge">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_merge_gold" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#1C9A57;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="gold_merge" target="gold">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_reject_to_zonec" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#B93223;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="reject_topic" target="reject_topic2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_reject_s3" value="S3 Sink Connector" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#5B6B7F;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="reject_topic2" target="s3_parquet">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_s3_athena" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#5B6B7F;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="s3_parquet" target="athena">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_gold_view" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#5B6B7F;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="gold" target="secured_view">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_view_share" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#5B6B7F;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="secured_view" target="share">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_share_listing" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#5B6B7F;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="share" target="listing">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_msk_monitor" value="header counts" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#7C93B3;strokeWidth=1.3;dashed=1;endArrow=block;endFill=1;" edge="1" parent="1" source="msk" target="topic_monitor">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_monitor_gate" value="BALANCED / MISSING &amp;#8594; feeds RECON_CHECK" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=10;fontColor=#3A4656;jettySize=auto;orthogonalLoop=1;strokeColor=#7C93B3;strokeWidth=1.3;dashed=1;endArrow=block;endFill=1;" edge="1" parent="1" source="topic_monitor" target="dq_gate">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -1,0 +1,164 @@
+#
+# EKS Deployment for pipeline_group = 'platinum' (Section 7.3: one Kafka
+# Streams application per group, 3-4 pods, 8 threads each). Platinum is
+# dedicated (its own Deployment/node pool) per Section 1.1 "Platinum client
+# data must never be exposed in a corrupt or partial state" — isolating it
+# means a noisy-neighbor standard-tier pipeline can never starve platinum's
+# SLA. No secrets appear here: Snowflake JDBC creds, Kafka mTLS material, and
+# the SNS alert topic ARN secret id are all mounted via the Secrets Store
+# CSI driver, backed by AWS Secrets Manager.
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: streamvault-preprocessor-platinum-secrets
+  namespace: streamvault
+spec:
+  provider: aws
+  parameters:
+    objects: |
+      - objectName: "streamvault/preprocessor/platinum/snowflake"
+        objectType: "secretsmanager"
+        jmesPath:
+          - path: "url"
+            objectAlias: "SPRING_DATASOURCE_URL"
+          - path: "username"
+            objectAlias: "SPRING_DATASOURCE_USERNAME"
+          - path: "password"
+            objectAlias: "SPRING_DATASOURCE_PASSWORD"
+      - objectName: "streamvault/preprocessor/platinum/kafka-mtls"
+        objectType: "secretsmanager"
+      - objectName: "streamvault/alerts/sns-topic-arn"
+        objectType: "secretsmanager"
+        jmesPath:
+          - path: "arn"
+            objectAlias: "ALERT_SNS_TOPIC_ARN"
+  secretObjects:
+    - secretName: streamvault-preprocessor-platinum-env
+      type: Opaque
+      data:
+        - objectName: SPRING_DATASOURCE_URL
+          key: SPRING_DATASOURCE_URL
+        - objectName: SPRING_DATASOURCE_USERNAME
+          key: SPRING_DATASOURCE_USERNAME
+        - objectName: SPRING_DATASOURCE_PASSWORD
+          key: SPRING_DATASOURCE_PASSWORD
+        - objectName: ALERT_SNS_TOPIC_ARN
+          key: ALERT_SNS_TOPIC_ARN
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: streamvault-preprocessor-platinum
+  namespace: streamvault
+  labels:
+    app: streamvault-preprocessor
+    pipeline-group: platinum
+spec:
+  replicas: 4
+  selector:
+    matchLabels:
+      app: streamvault-preprocessor
+      pipeline-group: platinum
+  template:
+    metadata:
+      labels:
+        app: streamvault-preprocessor
+        pipeline-group: platinum
+    spec:
+      serviceAccountName: streamvault-preprocessor-platinum
+      # Dedicated node pool for platinum isolation (Section 1.1).
+      nodeSelector:
+        streamvault.io/pipeline-tier: platinum
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchExpressions:
+                  - key: pipeline-group
+                    operator: In
+                    values: [platinum]
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: preprocessor
+          image: streamvault/preprocessor:latest
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - name: GROUP_NAME
+              value: platinum
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              valueFrom:
+                configMapKeyRef:
+                  name: streamvault-preprocessor-config
+                  key: kafka-bootstrap-servers
+            - name: SCHEMA_REGISTRY_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: streamvault-preprocessor-config
+                  key: schema-registry-url
+            - name: HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          envFrom:
+            - secretRef:
+                name: streamvault-preprocessor-platinum-env
+          volumeMounts:
+            - name: secrets-store
+              mountPath: /mnt/secrets-store
+              readOnly: true
+            - name: kafka-mtls
+              mountPath: /var/run/secrets/streamvault/kafka
+              readOnly: true
+          resources:
+            requests:
+              cpu: "2"
+              memory: "3Gi"
+            limits:
+              cpu: "2"
+              memory: "3Gi"
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            failureThreshold: 5
+      volumes:
+        - name: secrets-store
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: streamvault-preprocessor-platinum-secrets
+        - name: kafka-mtls
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: streamvault-preprocessor-platinum-secrets
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: streamvault-preprocessor-platinum
+  namespace: streamvault
+  labels:
+    app: streamvault-preprocessor
+    pipeline-group: platinum
+spec:
+  selector:
+    app: streamvault-preprocessor
+    pipeline-group: platinum
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

@@ -1,0 +1,263 @@
+{#- TEMPLATE FILE — Jinja2 source template, not a final artifact.
+   Rendered per pipeline into generated/<pipeline_id>/snowflake/procs.sql.
+   Holds all three stored procedures for the task DAG (Sections 9.3, 9.4, 9.5):
+     SP_BRONZE_TO_SILVER_<id>  -- pure INSERT, VARIANT flattened to columns
+     SP_DQ_GATE_<id>           -- recon + duplicate + platinum volume checks
+     SP_SILVER_TO_GOLD_<id>    -- MERGE on business_key_column
+
+   Procs are code objects (not data), so CREATE OR REPLACE is used throughout
+   here (safe to re-run — contrast with bronze/silver/gold.sql.j2 which use
+   CREATE TABLE IF NOT EXISTS for the underlying data tables).
+
+   Context additions used here:
+     silver_fields, gold_fields   -> see silver.sql.j2 / gold.sql.j2
+     gold_update_fields           -> gold_fields minus the business key
+                                      column itself (can't SET the MERGE
+                                      join key inside its own UPDATE clause)
+     pipeline.has_client_id       -> True if this pipeline's field list
+                                      includes a 'client_id' field. All 5
+                                      seed pipelines do (custody position,
+                                      custody security txn, custody cash
+                                      txn, billing, tax), which is why the
+                                      README's DQ-gate volume check and the
+                                      DAILY_CLIENT_COUNTS feed are written
+                                      per-client in the first place. Guarded
+                                      here so a hypothetical future pipeline
+                                      without client_id degrades gracefully
+                                      instead of generating broken SQL.
+
+   RESOLVED AMBIGUITY — batch-id propagation through the task chain:
+   Section 9.1 shows tasks calling `CALL SP_DQ_GATE_<id>(batch)` /
+   `CALL SP_SILVER_TO_GOLD_<id>(batch)` with a bare `batch` placeholder and
+   no mechanism specified for how a Snowflake TASK (not a caller) obtains
+   that value. The standard, idiomatic Snowflake mechanism for a child task
+   to receive its parent's result is SYSTEM$GET_PREDECESSOR_RETURN_VALUE(),
+   so this design makes SP_BRONZE_TO_SILVER RETURN the SOURCE_BATCH_ID it
+   just landed, and SP_DQ_GATE pass the same SOURCE_BATCH_ID straight
+   through on success — propagating one string down the whole chain
+   (tasks.sql.j2 wires the SYSTEM$GET_PREDECESSOR_RETURN_VALUE calls).
+
+   RESOLVED AMBIGUITY — CLIENT_TIER join in the volume check: Section 9.4's
+   worked SQL joins a `CLIENT_TIER` table that is not defined anywhere in
+   Section 3's config tables (pipeline_config.CLIENT_TIER is a per-PIPELINE
+   tier, not a per-client one). No per-client tier table exists in the spec,
+   and no CLIENT_TIER table is joined; every client seen in the pipeline's
+   batch is checked against its own trailing baseline.
+
+   VOLUME_CHECK gating — batch only: the platform's primary mode is
+   STREAMING (ROOT_TASK on SCHEDULE = '1 MINUTE', 2-minute end-to-end SLA).
+   A daily-baseline stddev check is meaningless against a 1-minute tick —
+   it would only ever see a sliver of the day's volume and false-positive
+   constantly. VOLUME_CHECK is therefore gated on
+   pipeline.ingestion_mode == 'BATCH' (a pipeline running once/day via
+   BATCH_SCHEDULE_CRON, see tasks.sql.j2) rather than CLIENT_TIER — it
+   applies to any BATCH pipeline regardless of tier, and to no STREAMING
+   pipeline regardless of tier.
+
+   TODO (left deliberately, see final report): if two distinct
+   SOURCE_BATCH_IDs for the same pipeline land in Bronze within the same
+   1-minute ROOT_TASK tick, SP_BRONZE_TO_SILVER inserts rows for both but
+   only propagates ONE (MAX()) batch id down the chain this tick; the other
+   batch's Silver rows sit ungated until a later tick incidentally selects
+   them (harmless — DQ gate is scoped by SOURCE_BATCH_ID and
+   BATCH_MANIFEST.STATUS, so nothing is double-published — merely delayed).
+   A follow-up would replace this with a small pending-batches queue table
+   if multi-batch-per-tick becomes common for a given pipeline.
+-#}
+-- Stored procedures for pipeline {{ pipeline.pipeline_id }}
+-- ({{ pipeline.pipeline_name }}). Rendered by dag_generator.py.
+
+CREATE OR REPLACE PROCEDURE {{ pipeline.sp_bronze_to_silver }}()
+RETURNS VARCHAR
+LANGUAGE SQL
+AS
+$$
+DECLARE
+  batch_id_out VARCHAR;
+BEGIN
+  -- Same stream read twice in one transaction sees the same consistent
+  -- delta (the stream only advances at COMMIT), so capturing the batch id
+  -- first and then consuming the stream for the INSERT is safe.
+  SELECT MAX(RECORD_CONTENT:source_batch_id::VARCHAR) INTO :batch_id_out
+  FROM {{ pipeline.bronze_stream }}
+  WHERE METADATA$ACTION = 'INSERT';
+
+  INSERT INTO {{ pipeline.silver_table }} (
+    PIPELINE_ID, SOURCE_BATCH_ID, SOURCE_PARTITION, SOURCE_OFFSET,
+{%- for field in silver_fields %}
+    {{ field.field_name|upper }}{% if not loop.last %},{% endif %}
+{%- endfor %},
+    PROCESSING_TS
+  )
+  SELECT
+    RECORD_CONTENT:pipeline_id::VARCHAR,
+    RECORD_CONTENT:source_batch_id::VARCHAR,
+    RECORD_METADATA:partition::NUMBER,
+    RECORD_METADATA:offset::NUMBER,
+{%- for field in silver_fields %}
+    {{ field|bronze_extract }}{% if not loop.last %},{% endif %}
+{%- endfor %},
+    TO_TIMESTAMP_NTZ(RECORD_CONTENT:processing_ts::NUMBER / 1000)
+  FROM {{ pipeline.bronze_stream }} s
+  WHERE s.METADATA$ACTION = 'INSERT'
+    AND NOT EXISTS (              -- idempotency vs connector replays
+      SELECT 1 FROM {{ pipeline.silver_table }} t
+      WHERE t.SOURCE_PARTITION = s.RECORD_METADATA:partition::NUMBER
+        AND t.SOURCE_OFFSET    = s.RECORD_METADATA:offset::NUMBER);
+
+  RETURN COALESCE(:batch_id_out, 'NONE');
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE {{ pipeline.sp_dq_gate }}(SOURCE_BATCH_ID_IN VARCHAR)
+RETURNS VARCHAR
+LANGUAGE SQL
+AS
+$$
+DECLARE
+  dq_gate_failure EXCEPTION (-20001, 'StreamVault DQ gate check failed — see MONITOR.DQ_ISSUE_REGISTER');
+  recon_status    VARCHAR;
+  dup_count       INTEGER DEFAULT 0;
+  vol_breach_count INTEGER DEFAULT 0;
+BEGIN
+  IF (SOURCE_BATCH_ID_IN IS NULL OR SOURCE_BATCH_ID_IN = 'NONE') THEN
+    RETURN 'SKIPPED - no batch id propagated from {{ pipeline.root_task }}';
+  END IF;
+
+  -- 1. RECON_CHECK: MONITOR.BATCH_MANIFEST.STATUS must be BALANCED
+  --    (source = valid + reject = expected_count, set by the Topic Monitor)
+  SELECT STATUS INTO :recon_status
+  FROM MONITOR.BATCH_MANIFEST
+  WHERE PIPELINE_ID = '{{ pipeline.pipeline_id }}' AND SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN;
+
+  IF (recon_status IS NULL OR recon_status <> 'BALANCED') THEN
+    INSERT INTO MONITOR.DQ_ISSUE_REGISTER (
+      ISSUE_ID, PIPELINE_ID, SOURCE_BATCH_ID, CHECK_NAME, SEVERITY,
+      FAIL_DETAIL, OWNER_TEAM, SLA_RESOLVE_TS, RAISED_TS)
+    VALUES (
+      UUID_STRING(), '{{ pipeline.pipeline_id }}', :SOURCE_BATCH_ID_IN, 'RECON_CHECK', 'CRITICAL',
+      'Batch status is ' || COALESCE(:recon_status, 'MISSING') || ', expected BALANCED',
+      'DATA_ENGINEERING', DATEADD('hour', 4, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP);
+    RAISE dq_gate_failure;
+  END IF;
+
+  -- 2. DUPLICATE_CHECK: no business key appearing twice in this batch
+  --    (duplicates would corrupt the Gold merge: two updates racing on one key)
+  SELECT COUNT(*) INTO :dup_count FROM (
+    SELECT {{ pipeline.business_key_column }} FROM {{ pipeline.silver_table }}
+    WHERE SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN
+    GROUP BY {{ pipeline.business_key_column }} HAVING COUNT(*) > 1
+  );
+
+  IF (dup_count > 0) THEN
+    INSERT INTO MONITOR.DQ_ISSUE_REGISTER (
+      ISSUE_ID, PIPELINE_ID, SOURCE_BATCH_ID, CHECK_NAME, SEVERITY,
+      FAIL_DETAIL, OWNER_TEAM, SLA_RESOLVE_TS, RAISED_TS)
+    VALUES (
+      UUID_STRING(), '{{ pipeline.pipeline_id }}', :SOURCE_BATCH_ID_IN, 'DUPLICATE_CHECK', 'CRITICAL',
+      :dup_count || ' duplicate {{ pipeline.business_key_column }} value(s) in batch',
+      'DATA_ENGINEERING', DATEADD('hour', 4, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP);
+    RAISE dq_gate_failure;
+  END IF;
+
+{% if pipeline.ingestion_mode == 'BATCH' and pipeline.has_client_id -%}
+  -- 3. VOLUME_CHECK (batch only, per pipeline_config.ingestion_mode): per-client
+  --    counts vs trailing baseline; LEFT JOIN so an entirely ABSENT client also
+  --    trips it. Gated on ingestion_mode='BATCH' rather than CLIENT_TIER — a
+  --    daily-baseline stddev check is meaningless against a 1-minute STREAMING
+  --    tick (see template header note).
+  SELECT COUNT(*) INTO :vol_breach_count FROM (
+    WITH today AS (
+      SELECT CLIENT_ID, COUNT(*) n FROM {{ pipeline.silver_table }}
+      WHERE SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN GROUP BY 1
+    ), base AS (
+      SELECT CLIENT_ID, AVG(RECORD_COUNT) avg_n, STDDEV(RECORD_COUNT) sd_n
+      FROM MONITOR.DAILY_CLIENT_COUNTS
+      WHERE PIPELINE_ID = '{{ pipeline.pipeline_id }}'
+        AND RUN_DATE >= DATEADD(day, -{{ pipeline.volume_lookback_days }}, CURRENT_DATE)
+      GROUP BY 1
+    )
+    SELECT b.CLIENT_ID FROM base b
+    LEFT JOIN today t USING (CLIENT_ID)
+    WHERE t.n IS NULL OR t.n = 0 OR t.n < b.avg_n - {{ pipeline.volume_stddev_threshold }} * b.sd_n
+  );
+
+  IF (vol_breach_count > 0) THEN
+    INSERT INTO MONITOR.DQ_ISSUE_REGISTER (
+      ISSUE_ID, PIPELINE_ID, SOURCE_BATCH_ID, CHECK_NAME, SEVERITY,
+      FAIL_DETAIL, OWNER_TEAM, SLA_RESOLVE_TS, RAISED_TS)
+    VALUES (
+      UUID_STRING(), '{{ pipeline.pipeline_id }}', :SOURCE_BATCH_ID_IN, 'VOLUME_CHECK', 'CRITICAL',
+      :vol_breach_count || ' platinum client(s) breached the volume baseline ({{ pipeline.volume_stddev_threshold }} stddev / {{ pipeline.volume_lookback_days }}d lookback)',
+      'DATA_ENGINEERING', DATEADD('hour', 4, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP);
+    RAISE dq_gate_failure;
+  END IF;
+{% else -%}
+  -- 3. VOLUME_CHECK skipped: pipeline.ingestion_mode = '{{ pipeline.ingestion_mode }}'
+  --    (not BATCH) and/or this pipeline has no client_id field.
+{% endif %}
+  RETURN :SOURCE_BATCH_ID_IN;   -- pass-through for SP_SILVER_TO_GOLD via SYSTEM$GET_PREDECESSOR_RETURN_VALUE
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE {{ pipeline.sp_silver_to_gold }}(SOURCE_BATCH_ID_IN VARCHAR)
+RETURNS VARCHAR
+LANGUAGE SQL
+AS
+$$
+BEGIN
+  IF (SOURCE_BATCH_ID_IN IS NULL OR SOURCE_BATCH_ID_IN = 'NONE') THEN
+    RETURN 'SKIPPED - no batch id propagated from {{ pipeline.dq_gate_task }}';
+  END IF;
+
+  MERGE INTO {{ pipeline.gold_table }} tgt
+  USING (
+    -- one row per business key: keep the LATEST in the batch (mandatory
+    -- pre-dedup — see Section 9.5 closing note: without it, MERGE fails
+    -- with a nondeterministic-update error if a batch has two updates for
+    -- the same business key)
+    SELECT * FROM (
+      SELECT s.*, ROW_NUMBER() OVER (
+        PARTITION BY {{ pipeline.business_key_column }}
+        ORDER BY LAST_UPDATE_TMS DESC, SOURCE_OFFSET DESC) rn
+      FROM {{ pipeline.silver_table }} s
+      WHERE SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN
+    ) WHERE rn = 1
+  ) src
+  ON tgt.{{ pipeline.business_key_column }} = src.{{ pipeline.business_key_column }}
+  WHEN MATCHED AND src.LAST_UPDATE_TMS > tgt.LAST_UPDATE_TMS THEN UPDATE SET
+    tgt.SOURCE_BATCH_ID = src.SOURCE_BATCH_ID,
+{%- for field in gold_update_fields %}
+    tgt.{{ field.field_name|upper }} = src.{{ field.field_name|upper }}{% if not loop.last %},{% endif %}
+{%- endfor %},
+    tgt.GOLD_UPDATED_TS = CURRENT_TIMESTAMP
+  WHEN NOT MATCHED THEN INSERT (
+    PIPELINE_ID, SOURCE_BATCH_ID,
+{%- for field in gold_fields %}
+    {{ field.field_name|upper }}{% if not loop.last %},{% endif %}
+{%- endfor %}
+  )
+  VALUES (
+    src.PIPELINE_ID, src.SOURCE_BATCH_ID,
+{%- for field in gold_fields %}
+    src.{{ field.field_name|upper }}{% if not loop.last %},{% endif %}
+{%- endfor %}
+  );
+
+  UPDATE MONITOR.BATCH_MANIFEST
+  SET STATUS = 'PUBLISHED', PUBLISHED_TS = CURRENT_TIMESTAMP
+  WHERE PIPELINE_ID = '{{ pipeline.pipeline_id }}' AND SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN;
+
+{% if pipeline.has_client_id -%}
+  -- feed the volume baseline for future DQ gates
+  INSERT INTO MONITOR.DAILY_CLIENT_COUNTS (PIPELINE_ID, CLIENT_ID, RUN_DATE, RECORD_COUNT)
+  SELECT '{{ pipeline.pipeline_id }}', CLIENT_ID, CURRENT_DATE, COUNT(*)
+  FROM {{ pipeline.silver_table }}
+  WHERE SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN GROUP BY 2;
+{% else -%}
+  -- MONITOR.DAILY_CLIENT_COUNTS feed skipped: pipeline {{ pipeline.pipeline_id }}
+  -- has no client_id field in CONFIG.PIPELINE_SCHEMA_CONFIG.
+{% endif %}
+  RETURN 'Merged batch ' || :SOURCE_BATCH_ID_IN;
+END;
+$$;

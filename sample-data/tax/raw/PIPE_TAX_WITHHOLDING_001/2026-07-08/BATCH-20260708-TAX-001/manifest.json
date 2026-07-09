@@ -1,0 +1,9 @@
+{
+  "pipeline_id": "PIPE_TAX_WITHHOLDING_001",
+  "source_batch_id": "BATCH-20260708-TAX-001",
+  "expected_count": 6,
+  "batch_open_ts": "2026-07-08T06:00:00+00:00",
+  "batch_close_ts": "2026-07-08T06:00:00+00:00",
+  "schema_version": "v1",
+  "source_system": "TAX_WITHHOLDING_SRC"
+}

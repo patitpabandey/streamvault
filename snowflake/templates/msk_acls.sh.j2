@@ -1,0 +1,46 @@
+{#- TEMPLATE FILE — Jinja2 source template, not a final artifact.
+   Rendered per pipeline into generated/<pipeline_id>/snowflake/msk_acls.sh
+   (Section 5.2). Despite living under snowflake/templates/ (per the Section
+   14 deliverable list), this renders a shell script of `kafka-acls`
+   commands against the MSK cluster, not Snowflake DDL — run by
+   scripts/deploy_pipeline.sh alongside topic creation.
+
+   Principals: fixed service-account names (StreamVaultPreprocessor,
+   StreamVaultTopicMonitor) plus a per-pipeline source-system principal
+   derived from pipeline_id, matching "source system account: WRITE on its
+   source topic only" (Section 5.2) — one source principal per pipeline
+   keeps the blast radius of a compromised source credential to one topic.
+-#}
+#!/usr/bin/env bash
+# MSK ACL grants for pipeline {{ pipeline.pipeline_id }}
+# ({{ pipeline.pipeline_name }}). Rendered by dag_generator.py from
+# CONFIG.PIPELINE_CONFIG. Run against the MSK cluster's admin listener
+# (mTLS) — see Section 5.2.
+set -euo pipefail
+
+BOOTSTRAP="${MSK_BOOTSTRAP_BROKERS:?set MSK_BOOTSTRAP_BROKERS}"
+COMMAND_CONFIG="${MSK_ADMIN_CLIENT_PROPERTIES:?set MSK_ADMIN_CLIENT_PROPERTIES (path to an mTLS admin principal's client.properties)}"
+
+acl() {
+  kafka-acls --bootstrap-server "$BOOTSTRAP" --command-config "$COMMAND_CONFIG" --add "$@"
+}
+
+# --- Preprocessor service account: READ on source, WRITE on valid/reject/dlq/alerts ---
+acl --allow-principal User:StreamVaultPreprocessor --operation READ  --topic {{ pipeline.source_topic }}
+acl --allow-principal User:StreamVaultPreprocessor --operation WRITE --topic {{ pipeline.valid_topic }}
+acl --allow-principal User:StreamVaultPreprocessor --operation WRITE --topic {{ pipeline.reject_topic }}
+acl --allow-principal User:StreamVaultPreprocessor --operation WRITE --topic {{ pipeline.dlq_topic }}
+acl --allow-principal User:StreamVaultPreprocessor --operation WRITE --topic streamvault.alerts
+acl --allow-principal User:StreamVaultPreprocessor --operation READ  --group streamvault-pre-{{ pipeline.pipeline_group }}
+
+# --- Source system account: WRITE on its own source topic only ---
+acl --allow-principal "User:StreamVaultSource-{{ pipeline.pipeline_id }}" --operation WRITE --topic {{ pipeline.source_topic }}
+
+# --- Topic Monitor account: READ on source/valid/reject + manifest ---
+acl --allow-principal User:StreamVaultTopicMonitor --operation READ --topic {{ pipeline.source_topic }}
+acl --allow-principal User:StreamVaultTopicMonitor --operation READ --topic {{ pipeline.valid_topic }}
+acl --allow-principal User:StreamVaultTopicMonitor --operation READ --topic {{ pipeline.reject_topic }}
+acl --allow-principal User:StreamVaultTopicMonitor --operation READ --topic streamvault.batch.manifest
+acl --allow-principal User:StreamVaultTopicMonitor --operation READ --group "streamvault-monitor-{{ 'platinum' if pipeline.pipeline_group == 'platinum' else 'standard' }}"
+
+echo "ACLs applied for {{ pipeline.pipeline_id }}"

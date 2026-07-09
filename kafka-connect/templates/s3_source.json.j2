@@ -1,0 +1,37 @@
+{#- TEMPLATE FILE — Jinja2 source template, not a final artifact.
+   Rendered per pipeline into generated/<pipeline_id>/kafka-connect/s3_source.json
+   and deployed to MSK Connect by scripts/deploy_pipeline.sh (Section 4.3).
+
+   Context: pipeline (pipeline_config columns, lowercased, + derived fields),
+   runtime (non-secret env-driven endpoints, see dag_generator.py docstring).
+
+   S3 raw prefix is generalized per Section 14 instructions: the README's
+   worked example hardcodes "custody/raw/<pipeline_id>/"; this template uses
+   "<business_area_lower>/raw/<pipeline_id>/" instead, mirroring the same
+   generalization already applied to reject_s3_prefix in
+   config/seed/pipeline_config_seed.sql (e.g. 'billing/rejects/pipeline_id=...',
+   'tax/rejects/pipeline_id=...').
+
+   No secrets: the schema registry URL is env-driven (runtime.*), never
+   hardcoded; this connector needs no Snowflake/S3 credential secret inline
+   (IAM role on the MSK Connect worker handles S3 auth).
+-#}
+{
+  "name": "s3-source-{{ pipeline.pipeline_id }}",
+  "connector.class": "io.confluent.connect.s3.source.S3SourceConnector",
+  "tasks.max": "4",
+  "s3.bucket.name": "streamvault-lake-prod",
+  "s3.prefix": "{{ pipeline.business_area_lower }}/raw/{{ pipeline.pipeline_id }}/",
+  "topics": "{{ pipeline.source_topic }}",
+  "topics.dir": "{{ pipeline.business_area_lower }}/raw",
+  "format.class": "io.confluent.connect.s3.format.avro.AvroFormat",
+  "value.converter": "io.confluent.connect.avro.AvroConverter",
+  "value.converter.schema.registry.url": "{{ runtime.schema_registry_url }}",
+  "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+  "errors.tolerance": "none",
+  "errors.deadletterqueue.topic.name": "{{ pipeline.dlq_topic }}",
+  "errors.deadletterqueue.topic.replication.factor": "3",
+  "errors.deadletterqueue.context.headers.enable": "true",
+  "partition.field.name": "source_partition",
+  "_comment": "Rendered by dag_generator.py for pipeline {{ pipeline.pipeline_id }} ({{ pipeline.pipeline_name }}, business_area={{ pipeline.business_area }}). Manifest.json is consumed separately by lambda/manifest_watcher.py, not by this connector."
+}

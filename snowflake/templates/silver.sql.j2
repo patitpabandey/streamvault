@@ -1,0 +1,41 @@
+{#- TEMPLATE FILE — Jinja2 source template, not a final artifact.
+   Rendered per pipeline into generated/<pipeline_id>/snowflake/silver.sql
+   (Section 9.3).
+
+   Context additions used here (see dag_generator.py docstring):
+     silver_fields -> pipeline_schema_config fields for this pipeline,
+                      field_order ascending, EXCLUDING field_name
+                      'source_batch_id' (already a fixed lineage column
+                      below) and EXCLUDING is_pii=TRUE fields (PII is nulled
+                      upstream by the Preprocessor before produce, so the
+                      README's own worked Silver DDL in Section 9.3 already
+                      drops the PII column `client_name` entirely rather than
+                      carrying an always-null column — this template
+                      generalizes that exact, config-driven rule via the
+                      is_pii flag rather than hardcoding which column to
+                      drop).
+   `col_ddl` filter renders "FIELDNAME TYPE[ NOT NULL]" from a field dict
+   (NOT NULL follows is_nullable=FALSE — the business_key_column and
+   client_id are marked NOT NULL in every seed pipeline via this flag, no
+   special-casing needed).
+-#}
+-- Silver typed table for pipeline {{ pipeline.pipeline_id }}
+-- ({{ pipeline.pipeline_name }}). Rendered by dag_generator.py from
+-- CONFIG.PIPELINE_SCHEMA_CONFIG (effective_to IS NULL, ordered by field_order).
+
+CREATE SCHEMA IF NOT EXISTS SILVER;
+
+CREATE TABLE IF NOT EXISTS {{ pipeline.silver_table }} (
+  PIPELINE_ID       VARCHAR(64)    NOT NULL,
+  SOURCE_BATCH_ID   VARCHAR(256)   NOT NULL,
+  SOURCE_PARTITION  NUMBER         NOT NULL,
+  SOURCE_OFFSET     NUMBER         NOT NULL,
+{%- for field in silver_fields %}
+  {{ field | col_ddl }},
+{%- endfor %}
+  PROCESSING_TS     TIMESTAMP_NTZ,
+  SILVER_TS         TIMESTAMP_NTZ  DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT PK_SILVER_{{ pipeline.pipeline_id }} PRIMARY KEY (PIPELINE_ID, SOURCE_PARTITION, SOURCE_OFFSET)
+) CLUSTER BY ({{ pipeline.silver_cluster_cols }})
+  DATA_RETENTION_TIME_IN_DAYS = 14
+  COMMENT = 'Silver append-only history for pipeline {{ pipeline.pipeline_id }} ({{ pipeline.pipeline_name }}). Idempotency vs connector replays is enforced in {{ pipeline.sp_bronze_to_silver }} via a NOT EXISTS(source_partition, source_offset) guard, not by this PK alone (Silver is pure INSERT, never UPDATE).';

@@ -1,0 +1,57 @@
+{#- TEMPLATE FILE — Jinja2 source template, not a final artifact.
+   Rendered per pipeline into generated/<pipeline_id>/snowflake/secured_view.sql
+   (Section 9.6): secured view + row access policy + column masking.
+
+   The view exposes gold_fields only (business columns) — PIPELINE_ID,
+   SOURCE_BATCH_ID and GOLD_UPDATED_TS are internal lineage and are not
+   selected, matching the README's own worked SECURED view (Section 9.6)
+   which likewise omits them.
+
+   Row access: GOVERNANCE.CLIENT_ROW_POLICY (defined once, generically, in
+   governance/row_access_policies.sql) is attached here per pipeline's Gold
+   table. DROP ... IF EXISTS before ADD makes the attachment idempotent
+   (Snowflake errors on ADD ROW ACCESS POLICY if one is already attached).
+   Guarded by pipeline.has_client_id since the policy is defined ON
+   (client_id VARCHAR) — see procs.sql.j2 header note on that flag.
+
+   Column masking: PII should never reach Gold at all (the Preprocessor
+   nulls PII fields before any downstream produce — Section 1.1), so this
+   template does not mask PII; it masks any field flagged IS_CDE=TRUE in
+   CONFIG.PIPELINE_SCHEMA_CONFIG (BCBS 239 critical data elements), using a
+   masking policy chosen by the field's canonical data_type so the SQL
+   argument type always matches what Snowflake requires
+   (see snowflake/governance/masking_policies.sql for MASK_FINANCIAL_VALUE /
+   MASK_STRING_VALUE / MASK_DATE_VALUE / MASK_BOOLEAN_VALUE /
+   MASK_TIMESTAMP_VALUE, selected via the `masking_policy` Jinja filter =
+   masking_policy_for() in dag_generator.py).
+-#}
+-- Secured view for pipeline {{ pipeline.pipeline_id }}
+-- ({{ pipeline.pipeline_name }}). Rendered by dag_generator.py.
+
+CREATE SCHEMA IF NOT EXISTS SECURED;
+
+CREATE OR REPLACE SECURE VIEW {{ pipeline.secured_view_name }} AS
+SELECT
+{%- for field in gold_fields %}
+  {{ field.field_name|upper }}{% if not loop.last %},{% endif %}
+{%- endfor %}
+FROM {{ pipeline.gold_table }};
+
+{% if pipeline.has_client_id -%}
+-- Row access: consumer sees only their own rows (policy body defined once in
+-- snowflake/governance/row_access_policies.sql).
+ALTER TABLE {{ pipeline.gold_table }} DROP ROW ACCESS POLICY IF EXISTS GOVERNANCE.CLIENT_ROW_POLICY;
+ALTER TABLE {{ pipeline.gold_table }} ADD ROW ACCESS POLICY GOVERNANCE.CLIENT_ROW_POLICY ON (CLIENT_ID);
+{% else -%}
+-- Row access policy NOT attached: pipeline {{ pipeline.pipeline_id }} has no
+-- CLIENT_ID column in CONFIG.PIPELINE_SCHEMA_CONFIG. TODO: bespoke row
+-- access policy needed if this pipeline is ever shared externally.
+{% endif -%}
+
+{% for field in gold_fields -%}
+{% if field.is_cde -%}
+-- {{ field.field_name }} is IS_CDE=TRUE (BCBS 239 critical data element) — masked in the secured view.
+ALTER VIEW {{ pipeline.secured_view_name }} MODIFY COLUMN {{ field.field_name|upper }}
+  SET MASKING POLICY {{ field|masking_policy }};
+{% endif -%}
+{% endfor -%}

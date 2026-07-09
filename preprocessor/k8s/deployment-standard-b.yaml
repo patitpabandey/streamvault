@@ -1,0 +1,159 @@
+#
+# EKS Deployment for pipeline_group = 'standard-b' (Section 7.3). Seed data:
+# PIPE_BILLING_INVOICE_001, PIPE_TAX_WITHHOLDING_001. No secrets appear here —
+# see deployment-platinum.yaml's header comment for the Secrets Manager /
+# CSI driver pattern this mirrors.
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: streamvault-preprocessor-standard-b-secrets
+  namespace: streamvault
+spec:
+  provider: aws
+  parameters:
+    objects: |
+      - objectName: "streamvault/preprocessor/standard-b/snowflake"
+        objectType: "secretsmanager"
+        jmesPath:
+          - path: "url"
+            objectAlias: "SPRING_DATASOURCE_URL"
+          - path: "username"
+            objectAlias: "SPRING_DATASOURCE_USERNAME"
+          - path: "password"
+            objectAlias: "SPRING_DATASOURCE_PASSWORD"
+      - objectName: "streamvault/preprocessor/standard-b/kafka-mtls"
+        objectType: "secretsmanager"
+      - objectName: "streamvault/alerts/sns-topic-arn"
+        objectType: "secretsmanager"
+        jmesPath:
+          - path: "arn"
+            objectAlias: "ALERT_SNS_TOPIC_ARN"
+  secretObjects:
+    - secretName: streamvault-preprocessor-standard-b-env
+      type: Opaque
+      data:
+        - objectName: SPRING_DATASOURCE_URL
+          key: SPRING_DATASOURCE_URL
+        - objectName: SPRING_DATASOURCE_USERNAME
+          key: SPRING_DATASOURCE_USERNAME
+        - objectName: SPRING_DATASOURCE_PASSWORD
+          key: SPRING_DATASOURCE_PASSWORD
+        - objectName: ALERT_SNS_TOPIC_ARN
+          key: ALERT_SNS_TOPIC_ARN
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: streamvault-preprocessor-standard-b
+  namespace: streamvault
+  labels:
+    app: streamvault-preprocessor
+    pipeline-group: standard-b
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: streamvault-preprocessor
+      pipeline-group: standard-b
+  template:
+    metadata:
+      labels:
+        app: streamvault-preprocessor
+        pipeline-group: standard-b
+    spec:
+      serviceAccountName: streamvault-preprocessor-standard-b
+      nodeSelector:
+        streamvault.io/pipeline-tier: standard
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchExpressions:
+                  - key: pipeline-group
+                    operator: In
+                    values: [standard-b]
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: preprocessor
+          image: streamvault/preprocessor:latest
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - name: GROUP_NAME
+              value: standard-b
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              valueFrom:
+                configMapKeyRef:
+                  name: streamvault-preprocessor-config
+                  key: kafka-bootstrap-servers
+            - name: SCHEMA_REGISTRY_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: streamvault-preprocessor-config
+                  key: schema-registry-url
+            - name: HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          envFrom:
+            - secretRef:
+                name: streamvault-preprocessor-standard-b-env
+          volumeMounts:
+            - name: secrets-store
+              mountPath: /mnt/secrets-store
+              readOnly: true
+            - name: kafka-mtls
+              mountPath: /var/run/secrets/streamvault/kafka
+              readOnly: true
+          resources:
+            requests:
+              cpu: "2"
+              memory: "3Gi"
+            limits:
+              cpu: "2"
+              memory: "3Gi"
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            failureThreshold: 5
+      volumes:
+        - name: secrets-store
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: streamvault-preprocessor-standard-b-secrets
+        - name: kafka-mtls
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: streamvault-preprocessor-standard-b-secrets
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: streamvault-preprocessor-standard-b
+  namespace: streamvault
+  labels:
+    app: streamvault-preprocessor
+    pipeline-group: standard-b
+spec:
+  selector:
+    app: streamvault-preprocessor
+    pipeline-group: standard-b
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

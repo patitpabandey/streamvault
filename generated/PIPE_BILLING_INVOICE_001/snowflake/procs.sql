@@ -1,0 +1,228 @@
+-- Stored procedures for pipeline PIPE_BILLING_INVOICE_001
+-- (Client Billing Invoices — Daily). Rendered by dag_generator.py.
+
+CREATE OR REPLACE PROCEDURE SILVER.SP_BRONZE_TO_SILVER_PIPE_BILLING_INVOICE_001()
+RETURNS VARCHAR
+LANGUAGE SQL
+AS
+$$
+DECLARE
+  batch_id_out VARCHAR;
+BEGIN
+  -- Same stream read twice in one transaction sees the same consistent
+  -- delta (the stream only advances at COMMIT), so capturing the batch id
+  -- first and then consuming the stream for the INSERT is safe.
+  SELECT MAX(RECORD_CONTENT:source_batch_id::VARCHAR) INTO :batch_id_out
+  FROM BRONZE.PIPE_BILLING_INVOICE_001_STREAM
+  WHERE METADATA$ACTION = 'INSERT';
+
+  INSERT INTO SILVER.PIPE_BILLING_INVOICE_001_SILVER (
+    PIPELINE_ID, SOURCE_BATCH_ID, SOURCE_PARTITION, SOURCE_OFFSET,
+    RECORD_ID,
+    CLIENT_ID,
+    INVOICE_ID,
+    FEE_TYPE,
+    BILLING_PERIOD_START,
+    BILLING_PERIOD_END,
+    FEE_AMOUNT,
+    CURRENCY,
+    INVOICE_STATUS,
+    LAST_UPDATE_TMS,
+    SOURCE_TS,
+    PROCESSING_TS
+  )
+  SELECT
+    RECORD_CONTENT:pipeline_id::VARCHAR,
+    RECORD_CONTENT:source_batch_id::VARCHAR,
+    RECORD_METADATA:partition::NUMBER,
+    RECORD_METADATA:offset::NUMBER,
+    RECORD_CONTENT:record_id::VARCHAR,
+    RECORD_CONTENT:client_id::VARCHAR,
+    RECORD_CONTENT:invoice_id::VARCHAR,
+    RECORD_CONTENT:fee_type::VARCHAR,
+    RECORD_CONTENT:billing_period_start::DATE,
+    RECORD_CONTENT:billing_period_end::DATE,
+    RECORD_CONTENT:fee_amount::NUMBER(20,6),
+    RECORD_CONTENT:currency::VARCHAR,
+    RECORD_CONTENT:invoice_status::VARCHAR,
+    TO_TIMESTAMP_NTZ(RECORD_CONTENT:last_update_tms::NUMBER / 1000),
+    TO_TIMESTAMP_NTZ(RECORD_CONTENT:source_ts::NUMBER / 1000),
+    TO_TIMESTAMP_NTZ(RECORD_CONTENT:processing_ts::NUMBER / 1000)
+  FROM BRONZE.PIPE_BILLING_INVOICE_001_STREAM s
+  WHERE s.METADATA$ACTION = 'INSERT'
+    AND NOT EXISTS (              -- idempotency vs connector replays
+      SELECT 1 FROM SILVER.PIPE_BILLING_INVOICE_001_SILVER t
+      WHERE t.SOURCE_PARTITION = s.RECORD_METADATA:partition::NUMBER
+        AND t.SOURCE_OFFSET    = s.RECORD_METADATA:offset::NUMBER);
+
+  RETURN COALESCE(:batch_id_out, 'NONE');
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE SILVER.SP_DQ_GATE_PIPE_BILLING_INVOICE_001(SOURCE_BATCH_ID_IN VARCHAR)
+RETURNS VARCHAR
+LANGUAGE SQL
+AS
+$$
+DECLARE
+  dq_gate_failure EXCEPTION (-20001, 'StreamVault DQ gate check failed — see MONITOR.DQ_ISSUE_REGISTER');
+  recon_status    VARCHAR;
+  dup_count       INTEGER DEFAULT 0;
+  vol_breach_count INTEGER DEFAULT 0;
+BEGIN
+  IF (SOURCE_BATCH_ID_IN IS NULL OR SOURCE_BATCH_ID_IN = 'NONE') THEN
+    RETURN 'SKIPPED - no batch id propagated from ORCHESTRATION.PIPE_BILLING_INVOICE_001_ROOT_TASK';
+  END IF;
+
+  -- 1. RECON_CHECK: MONITOR.BATCH_MANIFEST.STATUS must be BALANCED
+  --    (source = valid + reject = expected_count, set by the Topic Monitor)
+  SELECT STATUS INTO :recon_status
+  FROM MONITOR.BATCH_MANIFEST
+  WHERE PIPELINE_ID = 'PIPE_BILLING_INVOICE_001' AND SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN;
+
+  IF (recon_status IS NULL OR recon_status <> 'BALANCED') THEN
+    INSERT INTO MONITOR.DQ_ISSUE_REGISTER (
+      ISSUE_ID, PIPELINE_ID, SOURCE_BATCH_ID, CHECK_NAME, SEVERITY,
+      FAIL_DETAIL, OWNER_TEAM, SLA_RESOLVE_TS, RAISED_TS)
+    VALUES (
+      UUID_STRING(), 'PIPE_BILLING_INVOICE_001', :SOURCE_BATCH_ID_IN, 'RECON_CHECK', 'CRITICAL',
+      'Batch status is ' || COALESCE(:recon_status, 'MISSING') || ', expected BALANCED',
+      'DATA_ENGINEERING', DATEADD('hour', 4, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP);
+    RAISE dq_gate_failure;
+  END IF;
+
+  -- 2. DUPLICATE_CHECK: no business key appearing twice in this batch
+  --    (duplicates would corrupt the Gold merge: two updates racing on one key)
+  SELECT COUNT(*) INTO :dup_count FROM (
+    SELECT INVOICE_ID FROM SILVER.PIPE_BILLING_INVOICE_001_SILVER
+    WHERE SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN
+    GROUP BY INVOICE_ID HAVING COUNT(*) > 1
+  );
+
+  IF (dup_count > 0) THEN
+    INSERT INTO MONITOR.DQ_ISSUE_REGISTER (
+      ISSUE_ID, PIPELINE_ID, SOURCE_BATCH_ID, CHECK_NAME, SEVERITY,
+      FAIL_DETAIL, OWNER_TEAM, SLA_RESOLVE_TS, RAISED_TS)
+    VALUES (
+      UUID_STRING(), 'PIPE_BILLING_INVOICE_001', :SOURCE_BATCH_ID_IN, 'DUPLICATE_CHECK', 'CRITICAL',
+      :dup_count || ' duplicate INVOICE_ID value(s) in batch',
+      'DATA_ENGINEERING', DATEADD('hour', 4, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP);
+    RAISE dq_gate_failure;
+  END IF;
+
+-- 3. VOLUME_CHECK (batch only, per pipeline_config.ingestion_mode): per-client
+  --    counts vs trailing baseline; LEFT JOIN so an entirely ABSENT client also
+  --    trips it. Gated on ingestion_mode='BATCH' rather than CLIENT_TIER — a
+  --    daily-baseline stddev check is meaningless against a 1-minute STREAMING
+  --    tick (see template header note).
+  SELECT COUNT(*) INTO :vol_breach_count FROM (
+    WITH today AS (
+      SELECT CLIENT_ID, COUNT(*) n FROM SILVER.PIPE_BILLING_INVOICE_001_SILVER
+      WHERE SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN GROUP BY 1
+    ), base AS (
+      SELECT CLIENT_ID, AVG(RECORD_COUNT) avg_n, STDDEV(RECORD_COUNT) sd_n
+      FROM MONITOR.DAILY_CLIENT_COUNTS
+      WHERE PIPELINE_ID = 'PIPE_BILLING_INVOICE_001'
+        AND RUN_DATE >= DATEADD(day, -30, CURRENT_DATE)
+      GROUP BY 1
+    )
+    SELECT b.CLIENT_ID FROM base b
+    LEFT JOIN today t USING (CLIENT_ID)
+    WHERE t.n IS NULL OR t.n = 0 OR t.n < b.avg_n - 3.0 * b.sd_n
+  );
+
+  IF (vol_breach_count > 0) THEN
+    INSERT INTO MONITOR.DQ_ISSUE_REGISTER (
+      ISSUE_ID, PIPELINE_ID, SOURCE_BATCH_ID, CHECK_NAME, SEVERITY,
+      FAIL_DETAIL, OWNER_TEAM, SLA_RESOLVE_TS, RAISED_TS)
+    VALUES (
+      UUID_STRING(), 'PIPE_BILLING_INVOICE_001', :SOURCE_BATCH_ID_IN, 'VOLUME_CHECK', 'CRITICAL',
+      :vol_breach_count || ' platinum client(s) breached the volume baseline (3.0 stddev / 30d lookback)',
+      'DATA_ENGINEERING', DATEADD('hour', 4, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP);
+    RAISE dq_gate_failure;
+  END IF;
+
+  RETURN :SOURCE_BATCH_ID_IN;   -- pass-through for SP_SILVER_TO_GOLD via SYSTEM$GET_PREDECESSOR_RETURN_VALUE
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE GOLD.SP_SILVER_TO_GOLD_PIPE_BILLING_INVOICE_001(SOURCE_BATCH_ID_IN VARCHAR)
+RETURNS VARCHAR
+LANGUAGE SQL
+AS
+$$
+BEGIN
+  IF (SOURCE_BATCH_ID_IN IS NULL OR SOURCE_BATCH_ID_IN = 'NONE') THEN
+    RETURN 'SKIPPED - no batch id propagated from ORCHESTRATION.PIPE_BILLING_INVOICE_001_DQ_GATE_TASK';
+  END IF;
+
+  MERGE INTO GOLD.PIPE_BILLING_INVOICE_001_GOLD tgt
+  USING (
+    -- one row per business key: keep the LATEST in the batch (mandatory
+    -- pre-dedup — see Section 9.5 closing note: without it, MERGE fails
+    -- with a nondeterministic-update error if a batch has two updates for
+    -- the same business key)
+    SELECT * FROM (
+      SELECT s.*, ROW_NUMBER() OVER (
+        PARTITION BY INVOICE_ID
+        ORDER BY LAST_UPDATE_TMS DESC, SOURCE_OFFSET DESC) rn
+      FROM SILVER.PIPE_BILLING_INVOICE_001_SILVER s
+      WHERE SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN
+    ) WHERE rn = 1
+  ) src
+  ON tgt.INVOICE_ID = src.INVOICE_ID
+  WHEN MATCHED AND src.LAST_UPDATE_TMS > tgt.LAST_UPDATE_TMS THEN UPDATE SET
+    tgt.SOURCE_BATCH_ID = src.SOURCE_BATCH_ID,
+    tgt.RECORD_ID = src.RECORD_ID,
+    tgt.CLIENT_ID = src.CLIENT_ID,
+    tgt.FEE_TYPE = src.FEE_TYPE,
+    tgt.BILLING_PERIOD_START = src.BILLING_PERIOD_START,
+    tgt.BILLING_PERIOD_END = src.BILLING_PERIOD_END,
+    tgt.FEE_AMOUNT = src.FEE_AMOUNT,
+    tgt.CURRENCY = src.CURRENCY,
+    tgt.INVOICE_STATUS = src.INVOICE_STATUS,
+    tgt.LAST_UPDATE_TMS = src.LAST_UPDATE_TMS,
+    tgt.SOURCE_TS = src.SOURCE_TS,
+    tgt.GOLD_UPDATED_TS = CURRENT_TIMESTAMP
+  WHEN NOT MATCHED THEN INSERT (
+    PIPELINE_ID, SOURCE_BATCH_ID,
+    RECORD_ID,
+    CLIENT_ID,
+    INVOICE_ID,
+    FEE_TYPE,
+    BILLING_PERIOD_START,
+    BILLING_PERIOD_END,
+    FEE_AMOUNT,
+    CURRENCY,
+    INVOICE_STATUS,
+    LAST_UPDATE_TMS,
+    SOURCE_TS
+  )
+  VALUES (
+    src.PIPELINE_ID, src.SOURCE_BATCH_ID,
+    src.RECORD_ID,
+    src.CLIENT_ID,
+    src.INVOICE_ID,
+    src.FEE_TYPE,
+    src.BILLING_PERIOD_START,
+    src.BILLING_PERIOD_END,
+    src.FEE_AMOUNT,
+    src.CURRENCY,
+    src.INVOICE_STATUS,
+    src.LAST_UPDATE_TMS,
+    src.SOURCE_TS
+  );
+
+  UPDATE MONITOR.BATCH_MANIFEST
+  SET STATUS = 'PUBLISHED', PUBLISHED_TS = CURRENT_TIMESTAMP
+  WHERE PIPELINE_ID = 'PIPE_BILLING_INVOICE_001' AND SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN;
+
+-- feed the volume baseline for future DQ gates
+  INSERT INTO MONITOR.DAILY_CLIENT_COUNTS (PIPELINE_ID, CLIENT_ID, RUN_DATE, RECORD_COUNT)
+  SELECT 'PIPE_BILLING_INVOICE_001', CLIENT_ID, CURRENT_DATE, COUNT(*)
+  FROM SILVER.PIPE_BILLING_INVOICE_001_SILVER
+  WHERE SOURCE_BATCH_ID = :SOURCE_BATCH_ID_IN GROUP BY 2;
+
+  RETURN 'Merged batch ' || :SOURCE_BATCH_ID_IN;
+END;
+$$;

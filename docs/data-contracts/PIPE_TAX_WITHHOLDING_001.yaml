@@ -1,0 +1,249 @@
+#
+# StreamVault data contract — sample instance for PIPE_TAX_WITHHOLDING_001.
+# Second sample contract (alongside PIPE_CUSTODY_POS_001.yaml) to prove the
+# contract format generalizes across business areas, per README Section 14
+# item 8 / Section 12.1. Sits at the DataZone governance layer; DataZone is
+# the governed master, CONFIG.PIPELINE_SCHEMA_CONFIG is the nightly-synced
+# operational cache derived FROM this contract (datazone-sync/sync.py).
+#
+# Referenced by CONFIG.PIPELINE_CONFIG.DATA_CONTRACT_REF = 'PIPE_TAX_WITHHOLDING_001'
+# and CONFIG.PIPELINE_CONFIG.DATAZONE_ASSET_ID = 'dz-asset-tax-withholding-001'
+# (config/seed/pipeline_config_seed.sql).
+#
+# Field list, PII/CDE flags, and allowed-value domains below are transcribed
+# from config/seed/pipeline_schema_config_seed.sql (catalog_version v1,
+# effective_from 2024-01-01).
+
+pipeline_id: PIPE_TAX_WITHHOLDING_001
+pipeline_name: "Tax Withholding Positions — Daily"
+business_area: TAX
+client_tier: STANDARD
+pipeline_group: standard-b
+
+governance:
+  datazone_asset_id: dz-asset-tax-withholding-001
+  data_contract_ref: PIPE_TAX_WITHHOLDING_001
+  catalog_version: v1
+  effective_from: "2024-01-01"
+  owner_team: Tax Operations — Withholding
+  data_steward: tax-withholding-steward@bank.example
+  technical_owner: streamvault-platform@bank.example
+  consumer_account_locator: CLIENTACCT3
+  classification: >
+    RESTRICTED — contains taxpayer-identifiable information (taxpayer_id);
+    stricter access review than the CONFIDENTIAL default given tax-specific
+    regulatory sensitivity.
+
+sla:
+  ingestion_mode: BATCH            # CONFIG.PIPELINE_CONFIG.INGESTION_MODE
+  batch_schedule_cron: "USING CRON 0 6 * * * UTC"  # CONFIG.PIPELINE_CONFIG.BATCH_SCHEDULE_CRON
+  end_to_end_seconds: 3600         # CONFIG.PIPELINE_CONFIG.SLA_SECONDS
+  description: >
+    Tax withholding is a once-daily batch job, not a real-time feed — the
+    platform's global 2-minute streaming SLA (Section 1.1/13) does not apply
+    here. ROOT_TASK fires once/day on batch_schedule_cron rather than the
+    1-minute streaming cadence; SLA is measured from that trigger, not from
+    S3 landing. STANDARD tier: volume_stddev_threshold=3.0,
+    volume_lookback_days=30 (default thresholds — this pipeline does not
+    carry the tighter platinum-tier volume sensitivity).
+
+lineage:
+  standard: "BCBS 239 / ECB RDARR — attribute-level lineage"
+  datazone_lineage_asset_id: dz-asset-tax-withholding-001
+  path:
+    - stage: SOURCE
+      location: "s3://streamvault-lake-prod/tax/raw/PIPE_TAX_WITHHOLDING_001/<YYYY-MM-DD>/<source_batch_id>/*.avro"
+      note: "Avro data files written by the source tax system; manifest.json written last (batch-complete signal)."
+    - stage: KAFKA_SOURCE
+      location: "streamvault.source.pipe_tax_withholding_001"
+    - stage: PREPROCESSOR
+      location: "Kafka Streams preprocessor (standard-b group) — validation, PII strip, envelope"
+    - stage: KAFKA_VALID_OR_REJECT
+      location: "streamvault.valid.pipe_tax_withholding_001 / streamvault.reject.pipe_tax_withholding_001"
+    - stage: BRONZE
+      location: "BRONZE.PIPE_TAX_WITHHOLDING_001_LANDING"
+    - stage: SILVER
+      location: "SILVER.PIPE_TAX_WITHHOLDING_001_SILVER"
+    - stage: GOLD
+      location: "GOLD.PIPE_TAX_WITHHOLDING_001_GOLD"
+    - stage: SECURED_VIEW
+      location: "SECURED.PIPE_TAX_WITHHOLDING_001_VIEW"
+    - stage: LISTING
+      location: "PIPE_TAX_WITHHOLDING_001_LISTING -> client account CLIENTACCT3"
+
+business_key_column: TAX_LOT_ID   # Gold MERGE key (README Section 9.5) — distinct from the custody pipelines' ACCOUNT_KEY
+
+fields:
+  - name: source_batch_id
+    data_type: STRING
+    nullable: false
+    is_pii: false
+    is_cde: false
+    is_business_key: false
+    max_length: 256
+    description: "Identifier of the source batch (matches manifest.json source_batch_id)."
+
+  - name: record_id
+    data_type: STRING
+    nullable: false
+    is_pii: false
+    is_cde: false
+    is_business_key: false
+    max_length: 256
+    description: "Source-system record identifier, one per tax lot withholding row."
+
+  - name: client_id
+    data_type: STRING
+    nullable: false
+    is_pii: false
+    is_cde: true
+    is_business_key: false
+    max_length: 256
+    description: "Bank-internal client identifier (Critical Data Element). Not PII on its own."
+
+  - name: account_key
+    data_type: STRING
+    nullable: false
+    is_pii: false
+    is_cde: true
+    is_business_key: false
+    max_length: 256
+    description: >
+      Custody account this tax lot belongs to. Retained for cross-reference
+      to the custody position/transaction pipelines but is NOT the Gold
+      merge key on this pipeline (see business_key_column: TAX_LOT_ID).
+
+  - name: tax_lot_id
+    data_type: STRING
+    nullable: false
+    is_pii: false
+    is_cde: true
+    is_business_key: true
+    max_length: 256
+    description: >
+      Tax lot identifier — the Gold MERGE business key
+      (pipeline_config.business_key_column = TAX_LOT_ID). Latest
+      last_update_tms per tax_lot_id wins in Gold (Section 9.5).
+
+  - name: instrument_id
+    data_type: STRING
+    nullable: false
+    is_pii: false
+    is_cde: true
+    is_business_key: false
+    max_length: 256
+    description: "Security/instrument identifier the tax lot is held against."
+
+  - name: tax_jurisdiction
+    data_type: STRING
+    nullable: false
+    is_pii: false
+    is_cde: true
+    is_business_key: false
+    max_length: 10
+    allowed_values: [US, GB, SG, HK, DE, FR, JP]
+    description: "Jurisdiction whose withholding tax rules apply to this lot. CDE — drives regulatory reporting."
+
+  - name: withholding_rate
+    data_type: DOUBLE
+    nullable: false
+    is_pii: false
+    is_cde: true
+    is_business_key: false
+    min_value: 0
+    max_value: 100
+    description: "Withholding tax rate applied, as a percentage (0-100)."
+
+  - name: gross_amount
+    data_type: DOUBLE
+    nullable: false
+    is_pii: false
+    is_cde: true
+    is_business_key: false
+    description: "Gross amount before withholding, in `currency`."
+
+  - name: withholding_amount
+    data_type: DOUBLE
+    nullable: false
+    is_pii: false
+    is_cde: true
+    is_business_key: false
+    description: "Amount withheld = gross_amount * withholding_rate (source-system computed, not recomputed downstream)."
+
+  - name: currency
+    data_type: STRING
+    nullable: false
+    is_pii: false
+    is_cde: false
+    is_business_key: false
+    max_length: 10
+    allowed_values: [USD, EUR, GBP, JPY, SGD, HKD]
+    description: "ISO currency code for gross_amount/withholding_amount."
+
+  - name: tax_year
+    data_type: INT
+    nullable: false
+    is_pii: false
+    is_cde: false
+    is_business_key: false
+    min_value: 2020
+    max_value: 2035
+    description: "Tax year this withholding applies to."
+
+  - name: taxpayer_id
+    data_type: STRING
+    nullable: true
+    is_pii: true
+    is_cde: false
+    max_length: 64
+    description: >
+      Taxpayer identification number (e.g. TIN/SSN-equivalent). PII —
+      nulled by the Preprocessor's PIIFilter before any downstream produce
+      (Section 1.1/7.1 step 4); never present in valid/reject Kafka
+      records, Bronze, Silver, Gold, or the secured view. This is the most
+      sensitive field on this pipeline and the primary reason its
+      classification is RESTRICTED rather than the CONFIDENTIAL default.
+
+  - name: last_update_tms
+    data_type: TIMESTAMP
+    nullable: false
+    is_pii: false
+    is_cde: false
+    is_business_key: false
+    description: "Source-system last-update timestamp — drives the Gold MERGE latest-wins rule (Section 9.5)."
+
+  - name: source_ts
+    data_type: TIMESTAMP
+    nullable: false
+    is_pii: false
+    is_cde: false
+    is_business_key: false
+    description: "Timestamp the source system produced this record."
+
+data_quality_rules:
+  # Section 9.4 — SP_DQ_GATE_<pipeline_id>. Same three checks, in order, as
+  # every pipeline; VOLUME_CHECK here runs at STANDARD-tier thresholds.
+  - name: RECON_CHECK
+    description: >
+      MONITOR.BATCH_MANIFEST.STATUS must be BALANCED for this
+      source_batch_id (source count = valid + reject count = expected_count
+      from manifest.json).
+    severity: BLOCKING
+
+  - name: DUPLICATE_CHECK
+    description: >
+      No TAX_LOT_ID may appear twice within the same Silver batch — would
+      make the Gold MERGE non-deterministic (Section 9.5 note).
+    severity: BLOCKING
+
+  - name: VOLUME_CHECK
+    description: >
+      Per-CLIENT_ID record count vs a volume_lookback_days=30 trailing
+      baseline (MONITOR.DAILY_CLIENT_COUNTS), tripped at
+      volume_stddev_threshold=3.0 standard deviations below baseline
+      (STANDARD-tier default; this pipeline is not PLATINUM so it does not
+      use the tighter 2.0 threshold). Runs because this pipeline is BATCH
+      (ingestion_mode) — a full day's volume is available at trigger time,
+      unlike a STREAMING pipeline's 1-minute ticks.
+    severity: BLOCKING
+    applies_to_ingestion_mode: BATCH

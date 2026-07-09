@@ -1,0 +1,30 @@
+{
+  "type": "record",
+  "name": "PipeCustodySectxn001RejectRecord",
+  "namespace": "com.bank.streamvault.avro",
+  "doc": "Reject record (subject: streamvault.reject.pipe_custody_sectxn_001-value) for pipeline PIPE_CUSTODY_SECTXN_001 (Custody Security Transactions — Daily) = valid record fields + reject_code + reject_reason. Schema Registry compatibility mode: BACKWARD_TRANSITIVE.",
+  "fields": [
+    {"name": "source_batch_id", "type": "string"},
+    {"name": "record_id", "type": "string"},
+    {"name": "branch_id", "type": "string"},
+    {"name": "client_id", "type": "string"},
+    {"name": "account_key", "type": "string"},
+    {"name": "transaction_id", "type": "string"},
+    {"name": "instrument_id", "type": "string"},
+    {"name": "trade_type", "type": "string"},
+    {"name": "quantity", "type": "double"},
+    {"name": "trade_price", "type": "double"},
+    {"name": "trade_date", "type": {"type": "int", "logicalType": "date"}},
+    {"name": "settlement_date", "type": {"type": "int", "logicalType": "date"}},
+    {"name": "currency", "type": "string"},
+    {"name": "counterparty_id", "type": ["null", "string"], "default": null},
+    {"name": "last_update_tms", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "source_ts", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "pipeline_id", "type": "string"},
+    {"name": "source_partition", "type": "int"},
+    {"name": "source_offset", "type": "long"},
+    {"name": "processing_ts", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "reject_code", "type": "string"},
+    {"name": "reject_reason", "type": "string"}
+  ]
+}

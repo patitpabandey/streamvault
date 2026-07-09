@@ -1,0 +1,24 @@
+{
+  "type": "record",
+  "name": "PipeCustodySectxn001SourceRecord",
+  "namespace": "com.bank.streamvault.avro",
+  "doc": "Source record (subject: streamvault.source.pipe_custody_sectxn_001-value) for pipeline PIPE_CUSTODY_SECTXN_001 (Custody Security Transactions — Daily, business area CUSTODY_SECURITY_TXN). Rendered by dag_generator.py from CONFIG.PIPELINE_SCHEMA_CONFIG (catalog fields ordered by field_order). Schema Registry compatibility mode: BACKWARD_TRANSITIVE.",
+  "fields": [
+    {"name": "source_batch_id", "type": "string"},
+    {"name": "record_id", "type": "string"},
+    {"name": "branch_id", "type": "string"},
+    {"name": "client_id", "type": "string"},
+    {"name": "account_key", "type": "string"},
+    {"name": "transaction_id", "type": "string"},
+    {"name": "instrument_id", "type": "string"},
+    {"name": "trade_type", "type": "string"},
+    {"name": "quantity", "type": "double"},
+    {"name": "trade_price", "type": "double"},
+    {"name": "trade_date", "type": {"type": "int", "logicalType": "date"}},
+    {"name": "settlement_date", "type": {"type": "int", "logicalType": "date"}},
+    {"name": "currency", "type": "string"},
+    {"name": "counterparty_id", "type": ["null", "string"], "default": null},
+    {"name": "last_update_tms", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "source_ts", "type": {"type": "long", "logicalType": "timestamp-millis"}}
+  ]
+}

@@ -1,0 +1,137 @@
+-- Seed pipelines spanning multiple business areas to prove the config-driven
+-- model generalizes beyond custody positions: CUSTODY (position, security
+-- transaction, cash transaction), BILLING, TAX. Mixed tiers/groups and
+-- distinct business_key_column values per Section 14 item 1.
+
+MERGE INTO CONFIG.PIPELINE_CONFIG tgt
+USING (
+  SELECT * FROM VALUES
+  -- PIPELINE_ID, PIPELINE_NAME, BUSINESS_AREA, PIPELINE_GROUP,
+  -- SOURCE_TOPIC, VALID_TOPIC, REJECT_TOPIC, DLQ_TOPIC,
+  -- SOURCE_SCHEMA_SUBJECT, VALID_SCHEMA_SUBJECT, REJECT_SCHEMA_SUBJECT,
+  -- BUSINESS_KEY_COLUMN, SOURCE_PARTITION_COUNT,
+  -- BRONZE_TABLE, SILVER_TABLE, GOLD_TABLE, SECURED_VIEW_NAME, LISTING_NAME,
+  -- CLIENT_ACCOUNT_LOCATOR, REJECT_S3_PREFIX, CLIENT_TIER,
+  -- VOLUME_STDDEV_THRESHOLD, VOLUME_LOOKBACK_DAYS,
+  -- MAX_RETRY_ATTEMPTS, RETRY_BACKOFF_MS, PRODUCER_TIMEOUT_MS,
+  -- DATAZONE_ASSET_ID, DATA_CONTRACT_REF, SLA_SECONDS,
+  -- INGESTION_MODE, BATCH_SCHEDULE_CRON, ACTIVE
+  (
+    'PIPE_CUSTODY_POS_001', 'Custody Positions — Daily', 'CUSTODY_POSITION', 'platinum',
+    'streamvault.source.pipe_custody_pos_001', 'streamvault.valid.pipe_custody_pos_001',
+    'streamvault.reject.pipe_custody_pos_001', 'streamvault.dlq.pipe_custody_pos_001',
+    'streamvault.source.pipe_custody_pos_001-value', 'streamvault.valid.pipe_custody_pos_001-value',
+    'streamvault.reject.pipe_custody_pos_001-value',
+    'ACCOUNT_KEY', 24,
+    'BRONZE.PIPE_CUSTODY_POS_001_LANDING', 'SILVER.PIPE_CUSTODY_POS_001_SILVER', 'GOLD.PIPE_CUSTODY_POS_001_GOLD',
+    'SECURED.PIPE_CUSTODY_POS_001_VIEW', 'PIPE_CUSTODY_POS_001_LISTING',
+    'CLIENTACCT1', 'custody_position/rejects/pipeline_id=PIPE_CUSTODY_POS_001/', 'PLATINUM',
+    2.0, 30, 3, 1000, 30000,
+    'dz-asset-custody-pos-001', 'PIPE_CUSTODY_POS_001', 120,
+    'STREAMING', NULL, TRUE
+  ),
+  (
+    'PIPE_CUSTODY_SECTXN_001', 'Custody Security Transactions — Daily', 'CUSTODY_SECURITY_TXN', 'standard-a',
+    'streamvault.source.pipe_custody_sectxn_001', 'streamvault.valid.pipe_custody_sectxn_001',
+    'streamvault.reject.pipe_custody_sectxn_001', 'streamvault.dlq.pipe_custody_sectxn_001',
+    'streamvault.source.pipe_custody_sectxn_001-value', 'streamvault.valid.pipe_custody_sectxn_001-value',
+    'streamvault.reject.pipe_custody_sectxn_001-value',
+    'TRANSACTION_ID', 24,
+    'BRONZE.PIPE_CUSTODY_SECTXN_001_LANDING', 'SILVER.PIPE_CUSTODY_SECTXN_001_SILVER', 'GOLD.PIPE_CUSTODY_SECTXN_001_GOLD',
+    'SECURED.PIPE_CUSTODY_SECTXN_001_VIEW', 'PIPE_CUSTODY_SECTXN_001_LISTING',
+    'CLIENTACCT2', 'custody_security_txn/rejects/pipeline_id=PIPE_CUSTODY_SECTXN_001/', 'STANDARD',
+    3.0, 30, 3, 1000, 30000,
+    'dz-asset-custody-sectxn-001', 'PIPE_CUSTODY_SECTXN_001', 120,
+    'STREAMING', NULL, TRUE
+  ),
+  (
+    'PIPE_CUSTODY_CASHTXN_001', 'Custody Cash Transactions — Daily', 'CUSTODY_CASH_TXN', 'standard-a',
+    'streamvault.source.pipe_custody_cashtxn_001', 'streamvault.valid.pipe_custody_cashtxn_001',
+    'streamvault.reject.pipe_custody_cashtxn_001', 'streamvault.dlq.pipe_custody_cashtxn_001',
+    'streamvault.source.pipe_custody_cashtxn_001-value', 'streamvault.valid.pipe_custody_cashtxn_001-value',
+    'streamvault.reject.pipe_custody_cashtxn_001-value',
+    'TRANSACTION_ID', 12,
+    'BRONZE.PIPE_CUSTODY_CASHTXN_001_LANDING', 'SILVER.PIPE_CUSTODY_CASHTXN_001_SILVER', 'GOLD.PIPE_CUSTODY_CASHTXN_001_GOLD',
+    'SECURED.PIPE_CUSTODY_CASHTXN_001_VIEW', 'PIPE_CUSTODY_CASHTXN_001_LISTING',
+    'CLIENTACCT2', 'custody_cash_txn/rejects/pipeline_id=PIPE_CUSTODY_CASHTXN_001/', 'STANDARD',
+    3.0, 30, 3, 1000, 30000,
+    'dz-asset-custody-cashtxn-001', 'PIPE_CUSTODY_CASHTXN_001', 120,
+    'STREAMING', NULL, TRUE
+  ),
+  (
+    'PIPE_BILLING_INVOICE_001', 'Client Billing Invoices — Daily', 'BILLING', 'standard-b',
+    'streamvault.source.pipe_billing_invoice_001', 'streamvault.valid.pipe_billing_invoice_001',
+    'streamvault.reject.pipe_billing_invoice_001', 'streamvault.dlq.pipe_billing_invoice_001',
+    'streamvault.source.pipe_billing_invoice_001-value', 'streamvault.valid.pipe_billing_invoice_001-value',
+    'streamvault.reject.pipe_billing_invoice_001-value',
+    'INVOICE_ID', 12,
+    'BRONZE.PIPE_BILLING_INVOICE_001_LANDING', 'SILVER.PIPE_BILLING_INVOICE_001_SILVER', 'GOLD.PIPE_BILLING_INVOICE_001_GOLD',
+    'SECURED.PIPE_BILLING_INVOICE_001_VIEW', 'PIPE_BILLING_INVOICE_001_LISTING',
+    'CLIENTACCT3', 'billing/rejects/pipeline_id=PIPE_BILLING_INVOICE_001/', 'STANDARD',
+    3.0, 30, 3, 1000, 30000,
+    'dz-asset-billing-invoice-001', 'PIPE_BILLING_INVOICE_001', 3600,
+    'BATCH', 'USING CRON 0 6 * * * UTC', TRUE
+  ),
+  (
+    'PIPE_TAX_WITHHOLDING_001', 'Tax Withholding Positions — Daily', 'TAX', 'standard-b',
+    'streamvault.source.pipe_tax_withholding_001', 'streamvault.valid.pipe_tax_withholding_001',
+    'streamvault.reject.pipe_tax_withholding_001', 'streamvault.dlq.pipe_tax_withholding_001',
+    'streamvault.source.pipe_tax_withholding_001-value', 'streamvault.valid.pipe_tax_withholding_001-value',
+    'streamvault.reject.pipe_tax_withholding_001-value',
+    'TAX_LOT_ID', 12,
+    'BRONZE.PIPE_TAX_WITHHOLDING_001_LANDING', 'SILVER.PIPE_TAX_WITHHOLDING_001_SILVER', 'GOLD.PIPE_TAX_WITHHOLDING_001_GOLD',
+    'SECURED.PIPE_TAX_WITHHOLDING_001_VIEW', 'PIPE_TAX_WITHHOLDING_001_LISTING',
+    'CLIENTACCT3', 'tax/rejects/pipeline_id=PIPE_TAX_WITHHOLDING_001/', 'STANDARD',
+    3.0, 30, 3, 1000, 30000,
+    'dz-asset-tax-withholding-001', 'PIPE_TAX_WITHHOLDING_001', 3600,
+    'BATCH', 'USING CRON 0 6 * * * UTC', TRUE
+  )
+) AS src (
+  PIPELINE_ID, PIPELINE_NAME, BUSINESS_AREA, PIPELINE_GROUP,
+  SOURCE_TOPIC, VALID_TOPIC, REJECT_TOPIC, DLQ_TOPIC,
+  SOURCE_SCHEMA_SUBJECT, VALID_SCHEMA_SUBJECT, REJECT_SCHEMA_SUBJECT,
+  BUSINESS_KEY_COLUMN, SOURCE_PARTITION_COUNT,
+  BRONZE_TABLE, SILVER_TABLE, GOLD_TABLE, SECURED_VIEW_NAME, LISTING_NAME,
+  CLIENT_ACCOUNT_LOCATOR, REJECT_S3_PREFIX, CLIENT_TIER,
+  VOLUME_STDDEV_THRESHOLD, VOLUME_LOOKBACK_DAYS,
+  MAX_RETRY_ATTEMPTS, RETRY_BACKOFF_MS, PRODUCER_TIMEOUT_MS,
+  DATAZONE_ASSET_ID, DATA_CONTRACT_REF, SLA_SECONDS,
+  INGESTION_MODE, BATCH_SCHEDULE_CRON, ACTIVE
+)
+ON tgt.PIPELINE_ID = src.PIPELINE_ID
+WHEN MATCHED THEN UPDATE SET
+  PIPELINE_NAME = src.PIPELINE_NAME, BUSINESS_AREA = src.BUSINESS_AREA, PIPELINE_GROUP = src.PIPELINE_GROUP,
+  SOURCE_TOPIC = src.SOURCE_TOPIC, VALID_TOPIC = src.VALID_TOPIC, REJECT_TOPIC = src.REJECT_TOPIC, DLQ_TOPIC = src.DLQ_TOPIC,
+  SOURCE_SCHEMA_SUBJECT = src.SOURCE_SCHEMA_SUBJECT, VALID_SCHEMA_SUBJECT = src.VALID_SCHEMA_SUBJECT, REJECT_SCHEMA_SUBJECT = src.REJECT_SCHEMA_SUBJECT,
+  BUSINESS_KEY_COLUMN = src.BUSINESS_KEY_COLUMN, SOURCE_PARTITION_COUNT = src.SOURCE_PARTITION_COUNT,
+  BRONZE_TABLE = src.BRONZE_TABLE, SILVER_TABLE = src.SILVER_TABLE, GOLD_TABLE = src.GOLD_TABLE,
+  SECURED_VIEW_NAME = src.SECURED_VIEW_NAME, LISTING_NAME = src.LISTING_NAME,
+  CLIENT_ACCOUNT_LOCATOR = src.CLIENT_ACCOUNT_LOCATOR, REJECT_S3_PREFIX = src.REJECT_S3_PREFIX, CLIENT_TIER = src.CLIENT_TIER,
+  VOLUME_STDDEV_THRESHOLD = src.VOLUME_STDDEV_THRESHOLD, VOLUME_LOOKBACK_DAYS = src.VOLUME_LOOKBACK_DAYS,
+  MAX_RETRY_ATTEMPTS = src.MAX_RETRY_ATTEMPTS, RETRY_BACKOFF_MS = src.RETRY_BACKOFF_MS, PRODUCER_TIMEOUT_MS = src.PRODUCER_TIMEOUT_MS,
+  DATAZONE_ASSET_ID = src.DATAZONE_ASSET_ID, DATA_CONTRACT_REF = src.DATA_CONTRACT_REF, SLA_SECONDS = src.SLA_SECONDS,
+  INGESTION_MODE = src.INGESTION_MODE, BATCH_SCHEDULE_CRON = src.BATCH_SCHEDULE_CRON,
+  ACTIVE = src.ACTIVE, UPDATED_TS = CURRENT_TIMESTAMP
+WHEN NOT MATCHED THEN INSERT (
+  PIPELINE_ID, PIPELINE_NAME, BUSINESS_AREA, PIPELINE_GROUP,
+  SOURCE_TOPIC, VALID_TOPIC, REJECT_TOPIC, DLQ_TOPIC,
+  SOURCE_SCHEMA_SUBJECT, VALID_SCHEMA_SUBJECT, REJECT_SCHEMA_SUBJECT,
+  BUSINESS_KEY_COLUMN, SOURCE_PARTITION_COUNT,
+  BRONZE_TABLE, SILVER_TABLE, GOLD_TABLE, SECURED_VIEW_NAME, LISTING_NAME,
+  CLIENT_ACCOUNT_LOCATOR, REJECT_S3_PREFIX, CLIENT_TIER,
+  VOLUME_STDDEV_THRESHOLD, VOLUME_LOOKBACK_DAYS,
+  MAX_RETRY_ATTEMPTS, RETRY_BACKOFF_MS, PRODUCER_TIMEOUT_MS,
+  DATAZONE_ASSET_ID, DATA_CONTRACT_REF, SLA_SECONDS,
+  INGESTION_MODE, BATCH_SCHEDULE_CRON, ACTIVE
+) VALUES (
+  src.PIPELINE_ID, src.PIPELINE_NAME, src.BUSINESS_AREA, src.PIPELINE_GROUP,
+  src.SOURCE_TOPIC, src.VALID_TOPIC, src.REJECT_TOPIC, src.DLQ_TOPIC,
+  src.SOURCE_SCHEMA_SUBJECT, src.VALID_SCHEMA_SUBJECT, src.REJECT_SCHEMA_SUBJECT,
+  src.BUSINESS_KEY_COLUMN, src.SOURCE_PARTITION_COUNT,
+  src.BRONZE_TABLE, src.SILVER_TABLE, src.GOLD_TABLE, src.SECURED_VIEW_NAME, src.LISTING_NAME,
+  src.CLIENT_ACCOUNT_LOCATOR, src.REJECT_S3_PREFIX, src.CLIENT_TIER,
+  src.VOLUME_STDDEV_THRESHOLD, src.VOLUME_LOOKBACK_DAYS,
+  src.MAX_RETRY_ATTEMPTS, src.RETRY_BACKOFF_MS, src.PRODUCER_TIMEOUT_MS,
+  src.DATAZONE_ASSET_ID, src.DATA_CONTRACT_REF, src.SLA_SECONDS,
+  src.INGESTION_MODE, src.BATCH_SCHEDULE_CRON, src.ACTIVE
+);

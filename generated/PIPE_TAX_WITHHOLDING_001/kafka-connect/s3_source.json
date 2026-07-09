@@ -1,0 +1,19 @@
+{
+  "name": "s3-source-PIPE_TAX_WITHHOLDING_001",
+  "connector.class": "io.confluent.connect.s3.source.S3SourceConnector",
+  "tasks.max": "4",
+  "s3.bucket.name": "streamvault-lake-prod",
+  "s3.prefix": "tax/raw/PIPE_TAX_WITHHOLDING_001/",
+  "topics": "streamvault.source.pipe_tax_withholding_001",
+  "topics.dir": "tax/raw",
+  "format.class": "io.confluent.connect.s3.format.avro.AvroFormat",
+  "value.converter": "io.confluent.connect.avro.AvroConverter",
+  "value.converter.schema.registry.url": "${SCHEMA_REGISTRY_URL}",
+  "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+  "errors.tolerance": "none",
+  "errors.deadletterqueue.topic.name": "streamvault.dlq.pipe_tax_withholding_001",
+  "errors.deadletterqueue.topic.replication.factor": "3",
+  "errors.deadletterqueue.context.headers.enable": "true",
+  "partition.field.name": "source_partition",
+  "_comment": "Rendered by dag_generator.py for pipeline PIPE_TAX_WITHHOLDING_001 (Tax Withholding Positions — Daily, business_area=TAX). Manifest.json is consumed separately by lambda/manifest_watcher.py, not by this connector."
+}

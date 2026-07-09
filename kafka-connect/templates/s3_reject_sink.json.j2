@@ -1,0 +1,36 @@
+{#- TEMPLATE FILE — Jinja2 source template, not a final artifact.
+   Rendered per pipeline into generated/<pipeline_id>/kafka-connect/s3_reject_sink.json
+   and deployed to MSK Connect by scripts/deploy_pipeline.sh (Section 10.1).
+
+   Reuses pipeline_config.reject_s3_prefix verbatim as the S3 "topics.dir" —
+   that column is already generalized per business area in
+   config/seed/pipeline_config_seed.sql (e.g.
+   'custody_position/rejects/pipeline_id=PIPE_CUSTODY_POS_001/',
+   'billing/rejects/pipeline_id=PIPE_BILLING_INVOICE_001/'), so this template
+   does not re-derive the prefix — it just points topics.dir at it and lets
+   path.format supply the daily date partitions underneath, matching the
+   Athena partition-projection LOCATION in athena_reject.sql.j2 exactly.
+-#}
+{
+  "name": "s3-reject-sink-{{ pipeline.pipeline_id }}",
+  "connector.class": "io.confluent.connect.s3.S3SinkConnector",
+  "tasks.max": "2",
+  "topics": "{{ pipeline.reject_topic }}",
+  "s3.bucket.name": "streamvault-rejects-prod",
+  "topics.dir": "{{ pipeline.reject_s3_prefix }}",
+  "format.class": "io.confluent.connect.s3.format.parquet.ParquetFormat",
+  "flush.size": "1000",
+  "rotate.interval.ms": "60000",
+  "partitioner.class": "io.confluent.connect.storage.partitioner.TimeBasedPartitioner",
+  "path.format": "'year'=YYYY/'month'=MM/'day'=dd",
+  "partition.duration.ms": "86400000",
+  "locale": "en-US",
+  "timezone": "UTC",
+  "timestamp.extractor": "Record",
+  "s3.ssea.name": "aws:kms",
+  "s3.sse.kms.key.id": "{{ runtime.kms_key_arn }}",
+  "value.converter": "io.confluent.connect.avro.AvroConverter",
+  "value.converter.schema.registry.url": "{{ runtime.schema_registry_url }}",
+  "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+  "_comment": "Rendered by dag_generator.py for pipeline {{ pipeline.pipeline_id }} ({{ pipeline.pipeline_name }}). S3 lifecycle expires objects under this prefix at 90 days (bucket policy, not connector-managed)."
+}

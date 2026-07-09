@@ -1,0 +1,23 @@
+{
+  "name": "s3-reject-sink-PIPE_CUSTODY_POS_001",
+  "connector.class": "io.confluent.connect.s3.S3SinkConnector",
+  "tasks.max": "2",
+  "topics": "streamvault.reject.pipe_custody_pos_001",
+  "s3.bucket.name": "streamvault-rejects-prod",
+  "topics.dir": "custody_position/rejects/pipeline_id=PIPE_CUSTODY_POS_001/",
+  "format.class": "io.confluent.connect.s3.format.parquet.ParquetFormat",
+  "flush.size": "1000",
+  "rotate.interval.ms": "60000",
+  "partitioner.class": "io.confluent.connect.storage.partitioner.TimeBasedPartitioner",
+  "path.format": "'year'=YYYY/'month'=MM/'day'=dd",
+  "partition.duration.ms": "86400000",
+  "locale": "en-US",
+  "timezone": "UTC",
+  "timestamp.extractor": "Record",
+  "s3.ssea.name": "aws:kms",
+  "s3.sse.kms.key.id": "${REJECTS_KMS_KEY_ARN}",
+  "value.converter": "io.confluent.connect.avro.AvroConverter",
+  "value.converter.schema.registry.url": "${SCHEMA_REGISTRY_URL}",
+  "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+  "_comment": "Rendered by dag_generator.py for pipeline PIPE_CUSTODY_POS_001 (Custody Positions — Daily). S3 lifecycle expires objects under this prefix at 90 days (bucket policy, not connector-managed)."
+}

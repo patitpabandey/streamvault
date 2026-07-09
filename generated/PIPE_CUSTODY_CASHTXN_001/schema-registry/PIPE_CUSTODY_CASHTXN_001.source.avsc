@@ -1,0 +1,22 @@
+{
+  "type": "record",
+  "name": "PipeCustodyCashtxn001SourceRecord",
+  "namespace": "com.bank.streamvault.avro",
+  "doc": "Source record (subject: streamvault.source.pipe_custody_cashtxn_001-value) for pipeline PIPE_CUSTODY_CASHTXN_001 (Custody Cash Transactions — Daily, business area CUSTODY_CASH_TXN). Rendered by dag_generator.py from CONFIG.PIPELINE_SCHEMA_CONFIG (catalog fields ordered by field_order). Schema Registry compatibility mode: BACKWARD_TRANSITIVE.",
+  "fields": [
+    {"name": "source_batch_id", "type": "string"},
+    {"name": "record_id", "type": "string"},
+    {"name": "branch_id", "type": "string"},
+    {"name": "client_id", "type": "string"},
+    {"name": "account_key", "type": "string"},
+    {"name": "transaction_id", "type": "string"},
+    {"name": "txn_type", "type": "string"},
+    {"name": "amount", "type": "double"},
+    {"name": "currency", "type": "string"},
+    {"name": "value_date", "type": {"type": "int", "logicalType": "date"}},
+    {"name": "narrative", "type": ["null", "string"], "default": null},
+    {"name": "counterparty_name", "type": ["null", "string"], "default": null},
+    {"name": "last_update_tms", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "source_ts", "type": {"type": "long", "logicalType": "timestamp-millis"}}
+  ]
+}

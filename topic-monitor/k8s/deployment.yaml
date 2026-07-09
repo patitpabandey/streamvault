@@ -1,0 +1,294 @@
+#
+# StreamVault Topic Monitor (README Section 11 + Section 14 item 9).
+#
+# Unlike the Preprocessor (which is sharded into one Deployment PER
+# pipeline_group row: platinum, standard-a, standard-b — see
+# preprocessor/k8s/deployment-*.yaml), the Topic Monitor is not sharded that
+# finely: Section 11 names only TWO consumer groups
+# (streamvault-monitor-platinum, streamvault-monitor-standard), because
+# standard-a and standard-b both roll up into a single "standard" monitor
+# scope (header-counting is generic across whichever Preprocessor deployment
+# produced the records). So this single file defines exactly two
+# Deployments — one per monitor scope, 2 replicas each, same Docker image,
+# differentiated only by the MONITOR_GROUP env var — rather than one
+# Deployment per pipeline_group value. Each Deployment owns its own Kafka
+# consumer group end-to-end (HeaderCountingConsumer + ManifestConsumer both
+# use streamvault-monitor-<group>) and never shares a group with the
+# Preprocessor.
+#
+# No secrets appear here — every credential is mounted/injected via the AWS
+# Secrets Store CSI driver (SecretProviderClass below), which syncs from AWS
+# Secrets Manager paths and materializes them as a native k8s Secret this
+# Deployment reads via envFrom.
+
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: streamvault-topic-monitor
+  namespace: streamvault
+  annotations:
+    # IRSA — grants read access to the Secrets Manager paths referenced below,
+    # scoped to exactly this workload's secrets, nothing else.
+    eks.amazonaws.com/role-arn: arn:aws:iam::<ACCOUNT_ID>:role/streamvault-topic-monitor
+---
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: streamvault-topic-monitor-secrets
+  namespace: streamvault
+spec:
+  provider: aws
+  parameters:
+    objects: |
+      - objectName: "streamvault/topic-monitor/snowflake-jdbc-url"
+        objectType: "secretsmanager"
+      - objectName: "streamvault/topic-monitor/snowflake-user"
+        objectType: "secretsmanager"
+      - objectName: "streamvault/topic-monitor/snowflake-password"
+        objectType: "secretsmanager"
+      - objectName: "streamvault/topic-monitor/kafka-truststore-password"
+        objectType: "secretsmanager"
+      - objectName: "streamvault/topic-monitor/kafka-keystore-password"
+        objectType: "secretsmanager"
+  secretObjects:
+    - secretName: streamvault-topic-monitor-secret
+      type: Opaque
+      data:
+        - objectName: "streamvault/topic-monitor/snowflake-jdbc-url"
+          key: SNOWFLAKE_JDBC_URL
+        - objectName: "streamvault/topic-monitor/snowflake-user"
+          key: SNOWFLAKE_USER
+        - objectName: "streamvault/topic-monitor/snowflake-password"
+          key: SNOWFLAKE_PASSWORD
+        - objectName: "streamvault/topic-monitor/kafka-truststore-password"
+          key: KAFKA_TRUSTSTORE_PASSWORD
+        - objectName: "streamvault/topic-monitor/kafka-keystore-password"
+          key: KAFKA_KEYSTORE_PASSWORD
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: topic-monitor-platinum
+  namespace: streamvault
+  labels:
+    app: topic-monitor
+    monitor-group: platinum
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: topic-monitor
+      monitor-group: platinum
+  template:
+    metadata:
+      labels:
+        app: topic-monitor
+        monitor-group: platinum
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/actuator/prometheus"
+        prometheus.io/port: "8080"
+    spec:
+      serviceAccountName: streamvault-topic-monitor
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: topic-monitor
+                    monitor-group: platinum
+      containers:
+        - name: topic-monitor
+          image: <ECR_REGISTRY>/streamvault/topic-monitor:<IMAGE_TAG>
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: MONITOR_GROUP
+              value: "platinum"
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              valueFrom:
+                configMapKeyRef:
+                  name: streamvault-kafka-config
+                  key: bootstrap-servers
+            - name: KAFKA_TRUSTSTORE_PATH
+              value: "/etc/streamvault/tls/truststore.jks"
+            - name: KAFKA_KEYSTORE_PATH
+              value: "/etc/streamvault/tls/keystore.jks"
+          envFrom:
+            - secretRef:
+                name: streamvault-topic-monitor-secret
+          volumeMounts:
+            - name: secrets-store
+              mountPath: /mnt/secrets-store
+              readOnly: true
+            - name: kafka-tls
+              mountPath: /etc/streamvault/tls
+              readOnly: true
+          resources:
+            requests:
+              cpu: "2"
+              memory: "3Gi"
+            limits:
+              cpu: "4"
+              memory: "3Gi"
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 15
+      volumes:
+        - name: secrets-store
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: streamvault-topic-monitor-secrets
+        - name: kafka-tls
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: streamvault-kafka-tls-secrets
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: topic-monitor-platinum
+  namespace: streamvault
+  labels:
+    app: topic-monitor
+    monitor-group: platinum
+spec:
+  selector:
+    app: topic-monitor
+    monitor-group: platinum
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: topic-monitor-standard
+  namespace: streamvault
+  labels:
+    app: topic-monitor
+    monitor-group: standard
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: topic-monitor
+      monitor-group: standard
+  template:
+    metadata:
+      labels:
+        app: topic-monitor
+        monitor-group: standard
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/actuator/prometheus"
+        prometheus.io/port: "8080"
+    spec:
+      serviceAccountName: streamvault-topic-monitor
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: topic-monitor
+                    monitor-group: standard
+      containers:
+        - name: topic-monitor
+          image: <ECR_REGISTRY>/streamvault/topic-monitor:<IMAGE_TAG>
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            # standard-a and standard-b both roll up into this single
+            # "standard" monitor scope — see PipelineConfigLoader.
+            - name: MONITOR_GROUP
+              value: "standard"
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              valueFrom:
+                configMapKeyRef:
+                  name: streamvault-kafka-config
+                  key: bootstrap-servers
+            - name: KAFKA_TRUSTSTORE_PATH
+              value: "/etc/streamvault/tls/truststore.jks"
+            - name: KAFKA_KEYSTORE_PATH
+              value: "/etc/streamvault/tls/keystore.jks"
+          envFrom:
+            - secretRef:
+                name: streamvault-topic-monitor-secret
+          volumeMounts:
+            - name: secrets-store
+              mountPath: /mnt/secrets-store
+              readOnly: true
+            - name: kafka-tls
+              mountPath: /etc/streamvault/tls
+              readOnly: true
+          resources:
+            requests:
+              cpu: "2"
+              memory: "3Gi"
+            limits:
+              cpu: "4"
+              memory: "3Gi"
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 15
+      volumes:
+        - name: secrets-store
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: streamvault-topic-monitor-secrets
+        - name: kafka-tls
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: streamvault-kafka-tls-secrets
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: topic-monitor-standard
+  namespace: streamvault
+  labels:
+    app: topic-monitor
+    monitor-group: standard
+spec:
+  selector:
+    app: topic-monitor
+    monitor-group: standard
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

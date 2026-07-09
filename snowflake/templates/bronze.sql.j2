@@ -1,0 +1,43 @@
+{#- TEMPLATE FILE — Jinja2 source template, not a final artifact.
+   Rendered per pipeline into generated/<pipeline_id>/snowflake/bronze.sql
+   (Section 9.2). Bronze needs no per-field loop: the landing table is always
+   the same two-VARIANT shape regardless of business area (schematization
+   OFF, per Section 8.1's landing-format note).
+
+   NOTE on CREATE TABLE vs CREATE OR REPLACE TABLE: Section 14 item 4 says
+   "idempotent CREATE OR REPLACE throughout", but Bronze/Silver/Gold are
+   data-bearing history tables — CREATE OR REPLACE TABLE would silently drop
+   all landed data on every re-run of the generator, which directly violates
+   the Section 1.1 hard constraint "No missing records — hard red line".
+   This template (and silver.sql.j2 / gold.sql.j2) therefore uses
+   CREATE TABLE IF NOT EXISTS for the tables/streams themselves, and reserves
+   CREATE OR REPLACE for stateless code objects (procs, tasks, views,
+   policies) where re-running is always safe. See dag_generator.py docstring
+   for the full write-up of this deliberately resolved conflict.
+-#}
+-- Bronze landing DDL for pipeline {{ pipeline.pipeline_id }}
+-- ({{ pipeline.pipeline_name }}, business area {{ pipeline.business_area }}).
+-- Rendered by snowflake/dag-generator/dag_generator.py from CONFIG.PIPELINE_CONFIG.
+
+CREATE SCHEMA IF NOT EXISTS BRONZE;
+
+CREATE TABLE IF NOT EXISTS {{ pipeline.bronze_table }} (
+  RECORD_CONTENT   VARIANT,
+  RECORD_METADATA  VARIANT,
+  INGESTED_TS      TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP
+) DATA_RETENTION_TIME_IN_DAYS = 7
+  COMMENT = 'Bronze landing for pipeline {{ pipeline.pipeline_id }} ({{ pipeline.pipeline_name }}). Populated by the Snowflake Kafka Connector (Snowpipe Streaming) from topic {{ pipeline.valid_topic }}.';
+
+CREATE STREAM IF NOT EXISTS {{ pipeline.bronze_stream }}
+  ON TABLE {{ pipeline.bronze_table }} APPEND_ONLY = TRUE
+  COMMENT = 'Append-only stream feeding {{ pipeline.sp_bronze_to_silver }} via {{ pipeline.root_task }}.';
+
+-- Defense-in-depth VARIANT masking: PII fields are already nulled by the
+-- Preprocessor before produce (Section 1.1), so RECORD_CONTENT never carries
+-- live PII in practice. This policy additionally fully redacts the raw
+-- VARIANT from any role other than the ETL/compliance roles for ad-hoc
+-- querying — see snowflake/governance/masking_policies.sql for the policy
+-- body and the reasoning for why a whole-column (not path-level) mask is
+-- used generically across 100+ differently-shaped pipelines.
+ALTER TABLE {{ pipeline.bronze_table }} MODIFY COLUMN RECORD_CONTENT
+  SET MASKING POLICY GOVERNANCE.MASK_VARIANT_PII;
